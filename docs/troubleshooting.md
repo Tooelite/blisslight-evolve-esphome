@@ -4,6 +4,8 @@ These checks cover the [BlissLights Evolve](devices/evolve.md).
 
 Identify the ESPHome version used for the installed firmware. The build guide documents the reference commit and the checks for using a newer version. For checks after installation, see the flashing guide. [Build instructions](build.md) · [First-boot checks](flash.md#verify-after-first-boot)
 
+For the verified scope and limits of emulator-assisted investigation, see [Emulator-assisted firmware diagnosis](emulator.md). Emulator results do not replace the physical checks in this guide.
+
 ## Confirm the running firmware
 
 Check that the FRITZ!Box or other router reports the projector as **currently connected**, with an IP address. A saved device entry alone is insufficient. An encrypted ESPHome API device-info response can confirm the firmware version, build time and original hardware MAC independently of the router's cached entry.

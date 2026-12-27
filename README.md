@@ -40,7 +40,7 @@ Already running ESPHome? See how to build, upload and verify an update over Wi-F
 
 ## Development
 
-- [BK7231N emulator feasibility status](docs/emulator.md) — external emulator evaluation and current limitations.
+- [Emulator-assisted firmware diagnosis](docs/emulator.md) — verified scope, current technical blocker and evidence limits.
 - [USB-C power-cable button](docs/wiring.md#usb-c-power-cable-button-important) — physical location, unverified GPIO14 mapping and implications for firmware and emulator tests.
 
 ## License

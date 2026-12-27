@@ -12,7 +12,7 @@ The physical button is located in the **original BlissLights Evolve USB power ca
 
 Therefore, **GPIO14 is not a verified mapping for this physical cable button**. The earlier `Button = GPIO14` shorthand must be treated as an unverified firmware hypothesis, not as confirmed wiring. It remains open whether the button switches the supply, communicates over USB-C or another signaling path, and how any resulting signal reaches the projector PCB.
 
-For emulator and firmware work, a simulated GPIO14 transition alone is **not** a test of the physical cable button. A test must state whether it models only a hypothetical CBU input or the actual cable/power path. Do not change YAML pull-up/pull-down settings or perform hardware measurements based only on the old GPIO14 assumption. Continue to use the original power supply for the projector and observe the laser and power safety rules below.
+For emulator and firmware work, a simulated GPIO14 transition alone is **not** a test of the physical cable button. A test must state whether it models only a hypothetical CBU input or the actual cable/power path. Do not change YAML pull-up/pull-down settings or perform hardware measurements based only on the old GPIO14 assumption. Continue to use the original power supply for the projector and observe the laser and power safety rules below. See [Emulator-assisted firmware diagnosis](emulator.md) for the verified scope, current technical blocker and evidence limits of virtual checks.
 
 ## Wiring
 
