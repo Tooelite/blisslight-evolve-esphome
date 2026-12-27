@@ -77,7 +77,28 @@ The dump serves three purposes:
 | OTA-region diagnosis | Examine the OTA/download partition for the failed OTA image of 2026-12-27. | Documented finding: identifiable image preserved for emulator testing and recorded in the private runtime, or a documented negative result. |
 | Handling | Treat the dump as private: it contains Wi-Fi credentials, API keys, and device identifiers. | Dump and derivatives stay outside this repository ([Emulator-assisted firmware diagnosis](emulator.md)); storage location recorded in the private runtime. |
 
-An emulator boot-path run with this dump, after [lamp-function acceptance](#lamp-function-acceptance), establishes the boot behavior of the installed application, and its entity list shows whether the installed image contains a button entity at all.
+**Procedure (Linux laptop, USB-UART adapter at 3.3 V).**
+
+```bash
+ltchiptool list families                # confirm the family: BK7231N
+ltchiptool flash read bk7231n <private-dump-file>.bin -b 460800
+```
+
+The UART port is detected automatically; specify `-d /dev/ttyUSBx` only if several adapters are connected. `-b 460800` raises the baud rate after linking and shortens the read; retry at the default baud rate if the read aborts. Entry into ROM download mode follows the 2026-12-27 recovery procedure (power cycle); ltchiptool waits for the chip. The command reads the entire flash by default and contains no write or erase step.
+
+Verification follows the acceptance table:
+
+```bash
+stat -c %s <private-dump-file>.bin      # must be 2097152 (2 MiB)
+sha256sum <private-dump-file>.bin
+cmp -n 69632 <private-dump-file>.bin <donor-dump-file>.bin && echo "bootloader region identical"
+```
+
+The bootloader region (`0x000000` through `0x11000`) is the plausibility anchor for the read. It is expected to be byte-identical to the donor dump from `firmware/recovery/`: the 2026-12-27 recovery image was app-only, so only the app partition was ever written. A mismatch is a finding that must be resolved before any further use of the dump.
+
+**Tool basis.** The 2026-12-27 recovery exercised the physical chain (adapter, wiring, download-mode entry) and the write path of the bootloader protocol for the app partition with an app-only image; it did not exercise the read path. A complete read on this exact model is evidenced by the donor dump itself (a complete 2 MiB dump of the same projector, created with the community tools) and by ltchiptool's documented default of reading the entire chip ([ltchiptool manual](https://docs.libretiny.eu/docs/flashing/tools/ltchiptool/)).
+
+An emulator boot-path run with this dump, after [lamp-function acceptance](#lamp-function-acceptance), establishes the boot behavior of the installed application, and its entity list shows whether the installed image contains a button entity at all. Two comparable runs then exist: the reference application from the private reference UF2 and the installed application from this dump, under identically frozen conditions. Reproducible differences in device info, entities, states, and GPIO/PWM traces are the alignment points for the YAML, evaluated within the [YAML comparison acceptance](#yaml-comparison-acceptance).
 
 ## Cable-button evidence base
 
