@@ -38,6 +38,10 @@ The steps below are for the **BlissLights Sky Lite Evolve**. The firmware lets y
 
 Already running ESPHome? See how to build, upload and verify an update over Wi-Fi. [OTA update guide](docs/ota.md)
 
+## Development
+
+- [BK7231N emulator feasibility status](docs/emulator.md) — external emulator evaluation and current limitations.
+
 ## License
 
 The [MIT License](LICENSE) applies to Tooelite's original contributions to the ESPHome configuration and documentation in this repository.
