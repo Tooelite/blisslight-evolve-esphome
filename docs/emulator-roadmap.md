@@ -39,6 +39,22 @@ The virtual lamp passes only when all of the following are measured with the unc
 
 App-only boot, association/DHCP, GPIO initialization, or a live process is not lamp functionality.
 
+## Composite-image boot-path diagnosis
+
+A separately labeled composite input extends emulator coverage beyond the app-only run after lamp-function acceptance. It is the only current path to observe the Tuya bootloader booting the ESPHome application, including RBL validation, before a full dump of the project's own device exists.
+
+**Composite construction.** Copy the public 2 MiB donor dump from `firmware/recovery/` and replace only the app partition (offset `0x011000`, Tuya default layout) with the decrypted application from the verified private reference UF2, applying Beken CRC16 striping exactly as ltchiptool does on hardware. Bootloader, OTA/download, calibration, and storage regions remain unchanged donor bytes. A simple byte concatenation, a UF2 renamed to BIN, or padding with assumed contents is not a composite under this section.
+
+| Step | Required behavior | Acceptance evidence |
+| --- | --- | --- |
+| Donor verification | Extract the archive and verify the raw dump byte-for-byte against the documented SHA-256 before copying. | Verified hash recorded in the private runtime. |
+| App insertion | Insert the reference application at the app partition with correct CRC16 striping; all other regions unchanged. | App bytes re-verified byte-for-byte against the reference UF2 after insertion. |
+| Boot-path run | A bounded, isolated run boots the composite: the bootloader validates RBL header/CRCs and transfers control to the ESPHome application. | UART transcript shows bootloader validation and application start, without emulator run error or reset-counter entry. |
+
+**Scope and labeling.** The composite is a synthetic diagnostic input: donor base plus reference application. It is not a dump of any physical device and does not establish device-specific behavior (calibration, MAC), radio behavior, or the OTA write path; the OTA path into the download partition requires a separate bounded test with its own acceptance criteria. The composite contains the private reference application and stays outside this repository, subject to the rules in [Emulator-assisted firmware diagnosis](emulator.md).
+
+**Own-device full dump alternative.** A 2 MiB dump read over UART from the project's own Evolve (ltchiptool, BK7231N ROM download mode) supersedes the composite as a boot-path reference, because it contains the device's real bootloader, calibration, and MAC alongside the reference application. Such a dump contains credentials and device identifiers and stays outside this repository.
+
 ## YAML comparison acceptance
 
 YAML variants are evaluated only after lamp-function acceptance.
