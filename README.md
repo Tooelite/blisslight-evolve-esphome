@@ -42,6 +42,7 @@ The supplied YAML has no `web_server`; the normal home-network IP does not provi
 - [Flash and verify](docs/flash.md)
 - [Waveshare FT232 wiring and PCB photographs](docs/wiring.md)
 - [Operational checks](docs/troubleshooting.md)
+- [Emulator feasibility status](docs/emulator.md)
 - [Original firmware recovery reference](docs/recovery.md)
 
 ## Hardware
