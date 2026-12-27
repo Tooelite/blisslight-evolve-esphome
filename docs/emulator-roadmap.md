@@ -37,7 +37,9 @@ The virtual lamp passes only when all of the following are measured with the unc
 - Separate fog, laser, and motor commands through the real API each produce a documented, reproducible before/after virtual GPIO/PWM measurement.
 - The USB-C cable button is excluded until its actual power/signal path is established; a GPIO14 simulation alone is insufficient.
 
-App-only boot, association/DHCP, GPIO initialization, or a live process is not lamp functionality.
+ App-only boot, association/DHCP, GPIO initialization, or a live process is not lamp functionality.
+
+**Peripheral absence.** The emulator has no physical nebula or motor; the virtual GPIO/PWM pins are measurable regardless. A physical observation supports measuring them there: the projector completes startup with the nebula and motor disconnected (observed on the project's own device). The firmware does not require the presence of these actuators, so the missing peripheral models in BekenEmulator do not block boot-path runs or virtual GPIO/PWM measurements. Virtual pin measurements are control-signal evidence; they do not model load-dependent electrical behavior of the actuators.
 
 ## Composite-image boot-path diagnosis
 
