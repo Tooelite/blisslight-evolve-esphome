@@ -75,7 +75,7 @@ External findings about the USB-C cable button, collected on 2026-12-27. They in
 
 ## Pre-OTA emulator gate
 
-**Incident.** An OTA update on 2026-12-27/28 soft-bricked the lamp. The cause could not be determined; a corrupt UF2 file is suspected. UART recovery is laborious and must not become the routine recovery path.
+**Incident.** An OTA update on 2026-12-27 soft-bricked the lamp. The cause could not be determined; a corrupt UF2 file is suspected. UART recovery is laborious and must not become the routine recovery path.
 
 **Requirement.** Every UF2 application image intended for transfer to the projector must pass the emulator gate below before the transfer. The exact bytes that will be transferred are the bytes that are tested.
 
