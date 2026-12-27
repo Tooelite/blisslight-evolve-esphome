@@ -1,37 +1,55 @@
 # Emulator roadmap
 
-This roadmap tracks measurable proof obligations for project-specific BK7231N emulation. A step is complete only when its acceptance evidence exists; an earlier step does not prove a later one.
+## Goal
 
-## Firmware identity and safety
+The emulator shall operate as a **script-controlled virtual BlissLights Evolve lamp**. It shall execute the **unchanged application bytes from the verified private reference UF2**, expose the real ESPHome API, and provide measurable virtual GPIO/PWM states for fog, laser, and motor control. A local rebuild, synthetic API server, boot banner, DHCP lease, or live PID does not satisfy this goal.
 
-- Every project-specific run must execute the **same application bytes as the private reference UF2 flashed to the Evolve**. Verify them byte-for-byte before execution. Do not substitute a local rebuild, another projector image, or a synthetic API implementation.
-- The current app-only input is not a complete 2 MiB flash dump. Full-boot and OTA tests remain blocked until a complete verified image is available; never fill unknown regions with assumed data.
-- Keep runs bounded and network-isolated. Do not access the physical lamp without a separate explicit hardware assignment.
-- Keep private firmware, credentials, readbacks, logs, captures, device identifiers, and local paths outside this repository.
+## Lamp service interface
 
-## Current support level
+The helper shall expose:
 
-App-only startup and initialization diagnosis is established. Association and DHCP offer/ACK were observed only in a legacy virtual-peer run with an explicit timer-v2 diagnostic assumption and without a forced MAC write. Encrypted API communication and command-driven outputs are not established.
+```bash
+emulator-lamp start --input <approved-private-reference-input> --runtime <private-runtime>
+emulator-lamp publish --mode loopback
+emulator-lamp status
+emulator-lamp stop
+```
 
-## Steps and acceptance criteria
+The reference input shall resolve byte-for-byte to the application in the verified private Evolve UF2. A UF2 shall not be renamed to BIN, replaced by a rebuild, or completed with assumed flash contents.
 
-| Step | Acceptance evidence | Current status |
+| Command | Required behavior | Acceptance evidence |
 | --- | --- | --- |
-| **1. Reference identity and input contract** | Byte-for-byte application match; documented input format and limits; one bounded, isolated run command. | Established for the current app-only input; full-boot input is blocked. |
-| **2. Network and encrypted transport** | DHCP/IP reachability, TCP connection, and a real Noise handshake assessed separately over an explicitly approved loopback path. | Not established. Legacy association/DHCP alone is insufficient. |
-| **3. ESPHome API readout** | Using `aioesphomeapi`, `connect()`, `device_info_and_list_entities()`, and `subscribe_states()` return device info, a non-empty entity list, and at least one real state update. | Not established; blocked until step 2. |
-| **4. Virtual outputs** | Separate fog, laser, and motor commands through the real API, each with before/after virtual GPIO/PWM measurements. | Blocked until step 3. |
-| **5. USB-C cable button** | The actual cable power/signal path is established before modeling, followed by an observable input/state change or a documented blocker. | Blocked pending signal-path evidence; a GPIO14 simulation is insufficient. |
-| **6. YAML variant validation** | A minimal, separately named diagnostic variant produces a measured emulator result and remains distinct from the unchanged reference. | Blocked until steps 3–5 provide a baseline. No physical flash without new authorization. |
-| **7. Review and documentation** | After each measured step, update the support level, limitations, and this roadmap with anonymized acceptance evidence. | Ongoing. |
+| `start` | Verify the reference input; create a private runtime; start a bounded emulator and isolated network; record PID/log and cleanup traps. | Reference identity and limits are recorded in the private runtime, and the emulator starts within those limits. |
+| `publish` | Publish API TCP port `6053` only through an explicitly approved path. The loopback test mode is `127.0.0.1:16053` to emulated `6053`, with client and emulator in the same `bwrap --unshare-net` namespace. | A real client connects through the published address. |
+| `status` | Query a real `aioesphomeapi` client; a PID or open socket alone is insufficient. | `connect()` and `device_info_and_list_entities()` return device info and a non-empty entity list. |
+| `stop` | Terminate the recorded process and remove forwarding, publication, and temporary runtime resources; clean up on errors/signals and be idempotent. | Process, API port/forwarder, any mDNS advertisement, and temporary runtime resources are verifiably gone. |
 
-## Decision gates
+TCP reachability and mDNS discovery are separate checks. mDNS support in BekenEmulator is unproven; a host-side responder, LAN publication, `--net-out`, cloud access, or FRITZ!Box access requires separate explicit network approval.
 
-- **Wi-Fi CCMP:** legacy association or DHCP does not prove protected data frames. A model change requires a separate focused justification and regression test.
-- **Timer model:** a diagnostic timer assumption is not a production correction. A production change requires a focused public regression test and the complete emulator test suite.
-- **Full boot and OTA:** require a complete verified flash image; the current app-only run cannot provide this evidence.
-- **Physical validation:** emulator results never approve electrical behavior, radio performance, laser output, motor movement, or a firmware release for the physical lamp.
+Lifecycle acceptance requires `start → publish → status` to expose device info and entities through a real client, followed by `stop` with verified removal of the process, API port/forwarder, publication, and temporary runtime resources.
 
-## Maintenance rule
+## Lamp-function acceptance
 
-Record only anonymized acceptance evidence, limitations, and the next smallest justified step. Do not add raw logs, private paths, credentials, device identifiers, or session narratives to this roadmap. The cumulative evidence and its limits are summarized in [Emulator-assisted firmware diagnosis](emulator.md).
+The virtual lamp passes only when all of the following are measured with the unchanged reference:
+
+- A bounded run continues without a reset loop or emulator run error.
+- `connect()`, `device_info_and_list_entities()`, and `subscribe_states()` return device info, a non-empty entity list, and at least one real state update.
+- Separate fog, laser, and motor commands through the real API each produce a documented, reproducible before/after virtual GPIO/PWM measurement.
+- The USB-C cable button is excluded until its actual power/signal path is established; a GPIO14 simulation alone is insufficient.
+
+App-only boot, association/DHCP, GPIO initialization, or a live process is not lamp functionality.
+
+## YAML comparison acceptance
+
+YAML variants are evaluated only after lamp-function acceptance.
+
+1. Freeze the emulator build, reference input, network, client, command sequence, and runtime limits.
+2. Run the unchanged reference and a minimal, separately named YAML variant under identical conditions with the same test script.
+3. Compare device info, entities, states, and before/after GPIO/PWM traces. Attribute only reproducible differences to YAML.
+4. Require separate explicit hardware authorization, backup, and flash/readback verification before any physical transfer.
+
+## Technical limits
+
+An app-only input is not a complete 2 MiB flash dump and does not establish bootloader/OTA behavior. Emulator results do not establish radio performance, electrical stability, physical laser output, motor movement, or hardware release.
+
+Technical background: [Emulator-assisted firmware diagnosis](emulator.md).
