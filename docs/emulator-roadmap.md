@@ -57,6 +57,28 @@ A separately labeled composite input extends emulator coverage beyond the app-on
 
 **Own-device full dump alternative.** A 2 MiB dump read over UART from the project's own Evolve (ltchiptool, BK7231N ROM download mode) supersedes the composite as a boot-path reference, because it contains the device's real bootloader, calibration, and MAC alongside the reference application. Such a dump contains credentials and device identifiers and stays outside this repository.
 
+The dump is planned as its own work item with acceptance criteria; see [Own-device full dump](#own-device-full-dump).
+
+## Own-device full dump
+
+The running Evolve (recovered ESPHome application) shall be read out completely: a 2 MiB flash dump over UART in BK7231N ROM download mode with ltchiptool, covering all partitions (bootloader at `0x000000`, app at `0x011000`, OTA/download at `0x12A000`, calibration at `0x1D0000`, through the end of flash at `0x200000`). The read is non-destructive: flash is only read, never written.
+
+The dump serves three purposes:
+
+- It supersedes the composite as the boot-path reference for emulator runs, because it contains the real bootloader, calibration, and MAC of this device next to the installed application ([Composite-image boot-path diagnosis](#composite-image-boot-path-diagnosis)).
+- It answers open question 2 of the cable-button diagnosis ([Cable-button evidence base](#cable-button-evidence-base)): which application the UART recovery actually installed, and whether the OTA/download partition still contains the failed OTA image of 2026-12-27.
+- It preserves the device-specific state (calibration, MAC, storage with credentials) as the reference and backup basis for any future image transfer.
+
+| Step | Required behavior | Acceptance evidence |
+| --- | --- | --- |
+| Full-range read | Enter ROM download mode over UART and read the entire range `0x000000` through `0x200000` with ltchiptool; no write or erase command at any point. | Read log covers the full range; dump size is exactly 2 MiB; no flash write occurred. |
+| Dump verification | Record the SHA-256 of the complete dump and of each partition region (bootloader, app, OTA/download, calibration). | Hashes and partition offsets recorded in the private runtime. |
+| App-region diagnosis | Compare the app partition against the application from the private reference UF2. | Documented finding: whether the installed application is the reference build or a different one, with the resulting button pin mode (open questions 1 and 2). |
+| OTA-region diagnosis | Examine the OTA/download partition for the failed OTA image of 2026-12-27. | Documented finding: identifiable image preserved for emulator testing and recorded in the private runtime, or a documented negative result. |
+| Handling | Treat the dump as private: it contains Wi-Fi credentials, API keys, and device identifiers. | Dump and derivatives stay outside this repository ([Emulator-assisted firmware diagnosis](emulator.md)); storage location recorded in the private runtime. |
+
+An emulator boot-path run with this dump, after [lamp-function acceptance](#lamp-function-acceptance), establishes the boot behavior of the installed application, and its entity list shows whether the installed image contains a button entity at all.
+
 ## Cable-button evidence base
 
 External findings about the USB-C cable button, collected on 2026-12-27. They inform emulator tests; they do not replace physical validation of the project's own device.
@@ -74,7 +96,7 @@ External findings about the USB-C cable button, collected on 2026-12-27. They in
 **Open questions (resume point).** Recorded at the end of the 2026-12-27 session, after the deployment-history correction. The repository configuration is excluded as a cause of the non-functional cable button. The remaining open questions, in resolution order:
 
 1. **Reference UF2 build input.** Which YAML was the build input of the reference UF2 of 2026-11-16? The initial commit already contained the reference pin mode, but whether it was also the build input is documented only in the private build records. Independently of that, the lamp-function acceptance entity list will show whether the reference image contains a button entity at all.
-2. **Contents of the 2026-12-27 images.** The failed OTA image (never ran; soft-brick cause undetermined) and the UART recovery image are both undocumented. If the recovery image was built in the window between the wrong edit and its revert on 2026-12-27, `INPUT_PULLUP`/`inverted: true` could be active on the lamp despite the corrected repository. The dead-button symptom does not clearly match this hypothesis (an inverted configuration would more likely report a permanently pressed signal), so it remains one hypothesis among several. Both images can be examined without hardware risk: the failed OTA image against the corrupt-image suspicion via the minimum pre-OTA gate (metadata, hash, bounded isolated run), the recovery image the same way if it is still available.
+2. **Contents of the 2026-12-27 images.** The failed OTA image (never ran; soft-brick cause undetermined) and the UART recovery image are both undocumented. If the recovery image was built in the window between the wrong edit and its revert on 2026-12-27, `INPUT_PULLUP`/`inverted: true` could be active on the lamp despite the corrected repository. The dead-button symptom does not clearly match this hypothesis (an inverted configuration would more likely report a permanently pressed signal), so it remains one hypothesis among several. Both images can be examined without hardware risk: the failed OTA image against the corrupt-image suspicion via the minimum pre-OTA gate (metadata, hash, bounded isolated run), the recovery image the same way if it is still available. A complete dump of the running lamp (see [Own-device full dump](#own-device-full-dump)) answers this question directly: the app partition shows which application the recovery actually installed, and the OTA/download partition may still contain the failed OTA image.
 3. **Physical signal path or hardware variant.** Cable button, USB-C receptacle, and the trace to the module pin (P14) are unvalidated on this device; the GPIO14 evidence comes from the Elektroda reference device. If questions 1 and 2 confirm the reference pin mode in the installed application, the cause lies in the physical signal path or a hardware variant difference.
 
 **Cable-button LED.** The cable-button assembly contains an LED that the stock firmware drove and that stopped working after third-party flashing (thread report). GPIO15 (`P15`, module pin 21) is an unverified candidate for its drive line; the [Tuya CBU datasheet](https://developer.tuya.com/en/docs/iot/cbu-module-datasheet?id=Ka07pykl5dk4u) documents P15 only as a common GPIO reusable as SPI_CS. An emulator run of the stock application (see [Composite-image boot-path diagnosis](#composite-image-boot-path-diagnosis) or the own-device dump) may observe which GPIOs the stock firmware configures.
