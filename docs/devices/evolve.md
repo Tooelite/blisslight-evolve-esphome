@@ -2,6 +2,10 @@
 
 The Evolve configuration covers model **`SKY-EVOLVE-B-RCWB`** with a **Tuya CBU / BK7231N** module. It exposes the RGBW nebula, laser and rotation over the local network. [ESPHome configuration](../../firmware/esphome/galaxy-evolve-v0.3-dev.yaml) · [LibreTiny CBU board](https://docs.libretiny.eu/boards/cbu/)
 
+## Confirmed Wi-Fi fix
+
+**Preserve `wifi.hidden: true` in the Evolve YAML.** This bypasses the initial scan-based BSSID/channel selection and uses the direct SSID path that worked in the confirmed installation. The router SSID can remain visible; no MAC override is needed. Wi-Fi and the encrypted ESPHome API were confirmed on 16 November 2026 with the documented reference toolchain. The exact driver root cause was not conclusively isolated. [Fix, evidence and limits](../troubleshooting.md#confirmed-evolve-wi-fi-fix-wifihidden-true)
+
 ## Installation and updates
 
 - Build the Evolve firmware with your local configuration. [Build guide](../build.md)

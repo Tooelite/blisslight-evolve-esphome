@@ -8,9 +8,25 @@ Identify the ESPHome version used for the installed firmware. The build guide do
 
 Check that the FRITZ!Box or other router reports the projector as **currently connected**, with an IP address. A saved device entry alone is insufficient. An encrypted ESPHome API device-info response can confirm the firmware version, build time and original hardware MAC independently of the router's cached entry.
 
-## Wi-Fi connection
+## Confirmed Evolve Wi-Fi fix: `wifi.hidden: true`
 
-Use a compatible 2.4 GHz network. The supplied configuration sets `wifi.hidden: true`, which tells ESPHome to connect directly by SSID and skip the initial scan used to select a BSSID and channel. The router can keep broadcasting its SSID. If several access points share the SSID, this mode skips ESPHome's initial scan-based selection of the strongest access point. [ESPHome Wi-Fi documentation](https://esphome.io/components/wifi/#connecting-to-multiple-networks)
+**Keep `wifi.hidden: true` in the Evolve configuration. This is the Wi-Fi fix that produced the confirmed working installation on 16 November 2026**, rather than a setting that is needed only for a router with a hidden SSID.
+
+```yaml
+wifi:
+  hidden: true
+```
+
+This selects ESPHome's direct SSID connection path without the initial scan-based BSSID/channel selection. The scan-based connection attempts had timed out; the SSID-directed path connected successfully. The final firmware using this setting was flashed with data verification, reported currently connected by the FRITZ!Box, and independently identified through an encrypted ESPHome API device-info response for the new build. This confirms a running firmware and API connection, not merely a cached router entry.
+
+The confirmed reference was official ESPHome `2026.12.0-dev`, commit `602cbff184c105be128a01f8d61994407988a914`, with upstream LibreTiny `1.14.0` and Beken BDK `3.0.78`. Keep this provenance with the fix; an arbitrary newer version is not covered by that historical test. [Reference toolchain](build.md#reference-toolchain)
+
+- Use a compatible 2.4 GHz network. **The router can keep broadcasting its SSID**; do not hide the FRITZ!Box network to apply this fix.
+- Retain the original hardware MAC. No MAC override was required in the confirmed working firmware.
+- The final firmware also disables ESPHome logging. Logger shutdown is not a demonstrated Wi-Fi fix and its CPU/power benefit was not measured.
+- If several access points share the SSID, this mode skips ESPHome's initial scan-based selection of the strongest access point. [ESPHome Wi-Fi option](https://esphome.io/components/wifi/#connecting-to-multiple-networks)
+
+**Scope of the result:** This is the confirmed configuration fix for the tested Evolve installation. The underlying driver defect was not conclusively isolated. Boot-to-connection time, repeated cold starts, long-term stability, OTA and all projector functions were not separately validated by that Wi-Fi/API test. Do not infer a universal fix for all BK7231N devices or attribute the result to a MAC change or logger shutdown.
 
 ## Logging
 

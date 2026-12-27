@@ -28,6 +28,8 @@ An independent ESPHome firmware project for local control of star projectors.
 
 The steps below are for the **BlissLights Sky Lite Evolve**. The firmware lets you control the RGBW nebula, laser and rotation over your local network using Home Assistant.
 
+**Confirmed Evolve Wi-Fi fix:** Keep `wifi.hidden: true` in the supplied YAML. It selects the direct SSID connection path that worked on the tested projector; the router can keep broadcasting its SSID. [Fix and verification](docs/troubleshooting.md#confirmed-evolve-wi-fi-fix-wifihidden-true)
+
 **Android app in development.** I’m building a companion app for anyone who wants to control the projector directly over their local network without setting up Home Assistant.
 
 1. <img src="images/esphome-logomark.svg" width="24" height="24" alt="ESPHome">&nbsp;&nbsp; **Build the firmware.** Follow the guide to prepare your private configuration and build the firmware. [Build guide](docs/build.md)
