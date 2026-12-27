@@ -74,7 +74,7 @@ Use the projector's normal power supply. Never power it from FT232 VCCIO. Verify
 Use the [current build](build.md). In the same terminal where you set `PORT`, select the exact UF2:
 
 ```bash
-UF2=firmware/esphome/.esphome/build/galaxy-lamp-v0.3-dev/.pioenvs/galaxy-lamp/firmware.uf2
+UF2=firmware/esphome/.esphome/build/galaxy-lamp-v0.3-dev/.pioenvs/galaxy-evolve-lamp-01/firmware.uf2
 test -s "$UF2"
 ltchiptool flash file "$UF2"
 ltchiptool uf2 info "$UF2"

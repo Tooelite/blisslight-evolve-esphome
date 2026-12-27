@@ -52,9 +52,11 @@ The supplied YAML has no `web_server`; the normal home-network IP does not provi
 | RGBW | GPIO6, GPIO26, GPIO24, GPIO9 |
 | Laser | GPIO8 |
 | Motor | GPIO7 |
-| Button | GPIO14 |
+| Button | Physical button in original USB power cable; GPIO14 relationship unverified |
 | Status LED | GPIO0 |
 | UART1 RX / TX | GPIO10 / GPIO11 |
+
+See [USB-C power-cable button](docs/wiring.md#usb-c-power-cable-button-important) for the physical location and why GPIO14 is only an unverified hypothesis. A GPIO14 entry in YAML is not proof of the cable button's electrical interface.
 
 Use the original projector power supply. Keep the laser electrically disconnected while the device is open. An ESPHome UF2 is an application image, not a complete raw flash dump.
 

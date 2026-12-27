@@ -89,7 +89,7 @@ Proceed only if both commands exit successfully. Build diagnostics and generated
 Build directory: `firmware/esphome/.esphome/build/galaxy-lamp-v0.3-dev/`. Canonical image:
 
 ```text
-firmware/esphome/.esphome/build/galaxy-lamp-v0.3-dev/.pioenvs/galaxy-lamp/firmware.uf2
+firmware/esphome/.esphome/build/galaxy-lamp-v0.3-dev/.pioenvs/galaxy-evolve-lamp-01/firmware.uf2
 ```
 
 ## Inspect and record the image before flashing
@@ -97,7 +97,7 @@ firmware/esphome/.esphome/build/galaxy-lamp-v0.3-dev/.pioenvs/galaxy-lamp/firmwa
 Confirm that its generated `platformio.ini` selects board `cbu`, LibreTiny `v1.14.0`, and `custom_versions.beken-bdk = 3.0.78`. With ltchiptool installed as above, inspect the exact UF2 you intend to keep and flash. These commands read local files and do not connect to the projector:
 
 ```bash
-UF2=firmware/esphome/.esphome/build/galaxy-lamp-v0.3-dev/.pioenvs/galaxy-lamp/firmware.uf2
+UF2=firmware/esphome/.esphome/build/galaxy-lamp-v0.3-dev/.pioenvs/galaxy-evolve-lamp-01/firmware.uf2
 ltchiptool flash file "$UF2"
 ltchiptool uf2 info "$UF2"
 stat -c '%s bytes' "$UF2"

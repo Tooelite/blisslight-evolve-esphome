@@ -7,9 +7,9 @@
 # PUBLIC TEMPLATE: copy to the ignored .local.yaml and replace all five INSERT_* values.
 # Do not compile or flash this placeholder template. See docs/build.md.
 esphome:
-  name: galaxy-lamp
+  name: galaxy-evolve-lamp-01
   build_path: build/galaxy-lamp-v0.3-dev
-  friendly_name: Galaxy Evolve
+  friendly_name: Galaxy Evolve 01
 
 globals:
   - id: dim
@@ -81,7 +81,7 @@ light:
     name: Star Status Led
     icon: mdi:led-outline
     entity_category: diagnostic
-    pin: GPIO0
+    pin: GPIO15
     internal: true
 
 fan:
@@ -124,8 +124,8 @@ binary_sensor:
     name: Star Button
     pin:
       number: GPIO14
-      mode: INPUT_PULLDOWN_16
-      inverted: false
+      mode: INPUT_PULLUP
+      inverted: true
     on_multi_click:
       - timing:
           - ON for at most 1s
