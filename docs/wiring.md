@@ -110,7 +110,7 @@ The current template uses these CBU / BK7231N pins. [Firmware YAML](../firmware/
 | Status LED | GPIO15 | Local template edit; not hardware-validated |
 | UART1 RX / TX | GPIO10 / GPIO11 | Documented UART assignment |
 
-The current template also contains a **local, unverified button-input edit**: `INPUT_PULLUP` with `inverted: true`. Neither this setting nor the GPIO15 status-LED edit is hardware-validated. They do not establish the electrical interface of the physical USB-C cable button. Do not derive wiring or pull-up/pull-down changes from these template edits alone; see [USB-C power-cable button](#usb-c-power-cable-button-important).
+The template now configures the button input as `INPUT_PULLDOWN_16` with `inverted: false`, matching the working reference configuration for this model ([cable-button evidence base](emulator-roadmap.md#cable-button-evidence-base)). It replaces a previous local `INPUT_PULLUP`/`inverted: true` edit that contradicted the reference evidence and left the button non-functional. Neither this setting nor the GPIO15 status-LED edit is hardware-validated on this device, and they do not establish the electrical interface of the physical USB-C cable button. Do not derive wiring or pull-up/pull-down changes from template settings alone; see [USB-C power-cable button](#usb-c-power-cable-button-important).
 
 ## Adapter check (projector disconnected)
 

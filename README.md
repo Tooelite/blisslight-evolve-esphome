@@ -49,7 +49,7 @@ Already running ESPHome? See how to build, upload and verify an update over Wi-F
 | Status LED | GPIO15 | Local template edit; not hardware-validated |
 | UART1 RX / TX | GPIO10 / GPIO11 | Documented UART assignment |
 
-The current template also uses `INPUT_PULLUP` with `inverted: true` for the button input. This local edit and the GPIO15 status-LED edit are **not hardware-validated** and do not prove the cable button's electrical interface. See [USB-C power-cable button](docs/wiring.md#usb-c-power-cable-button-important) and [firmware pin assignments](docs/wiring.md#firmware-pin-assignments).
+The template now configures the button input as `INPUT_PULLDOWN_16` with `inverted: false`, matching the working reference configuration for this model. It replaces a previous local `INPUT_PULLUP`/`inverted: true` edit that contradicted the reference evidence and left the button non-functional. This setting and the GPIO15 status-LED edit remain **not hardware-validated** and do not prove the cable button's electrical interface. See [USB-C power-cable button](docs/wiring.md#usb-c-power-cable-button-important) and [firmware pin assignments](docs/wiring.md#firmware-pin-assignments).
 
 Use the original projector power supply. Keep the laser electrically disconnected while the device is open. An ESPHome UF2 is an application image, not a complete raw flash dump.
 
