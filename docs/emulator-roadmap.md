@@ -55,6 +55,22 @@ A separately labeled composite input extends emulator coverage beyond the app-on
 
 **Own-device full dump alternative.** A 2 MiB dump read over UART from the project's own Evolve (ltchiptool, BK7231N ROM download mode) supersedes the composite as a boot-path reference, because it contains the device's real bootloader, calibration, and MAC alongside the reference application. Such a dump contains credentials and device identifiers and stays outside this repository.
 
+## Cable-button evidence base
+
+External findings about the USB-C cable button, collected on 2026-12-27. They inform emulator tests; they do not replace physical validation of the project's own device.
+
+**External empirical evidence (same model).** In the [Elektroda build thread](https://www.elektroda.com/rtvforum/topic3984240.html) for this projector, Dawk323 (source of the reference configuration and the recovery dump) reports the cable button working on GPIO14 under OpenBeken (`"14": "Btn;5"`) and under ESPHome; helge1 confirmed the shared ESPHome configuration as working. The working reference configures the pin as `INPUT_PULLDOWN_16` with `inverted: false`, implying a line that idles LOW and reads HIGH while pressed. The same pin set is recorded in the [OpenBeken device database](https://github.com/OpenBekenIOT/webapp/commit/6e8ab382203a3cbe449f829a518a8ab31ac0e7af) for `SKY-EVOLVE-B-RCWB`. GPIO14 has external empirical support as the cable-button input line; it remains unvalidated on the project's own device.
+
+**Consequences for virtual button tests.**
+
+- A virtual GPIO14 LOW→HIGH transition models the externally evidenced line behavior; a HIGH→LOW transition does not.
+- A simulated press remains a firmware-level model of an evidenced input line. It does not establish the physical power/signal path of the project's own cable, so the lamp-function exclusion of the cable button is unchanged.
+- The local template edit (`INPUT_PULLUP`, `inverted: true`) contradicts the external working reference (`INPUT_PULLDOWN_16`, `inverted: false`). Under the evidenced line behavior, the pull-up holds the logical state at pressed during idle, and a physical press surfaces as a release or produces no clean edge. Resolution requires a measurement on the project's own device, for example the companion app's cable-button event log; the result decides whether the template or the reference matches. Template changes follow the YAML comparison acceptance order.
+
+**Cable-button LED.** The cable-button assembly contains an LED that the stock firmware drove and that stopped working after third-party flashing (thread report). GPIO15 (`P15`, module pin 21) is an unverified candidate for its drive line; the [Tuya CBU datasheet](https://developer.tuya.com/en/docs/iot/cbu-module-datasheet?id=Ka07pykl5dk4u) documents P15 only as a common GPIO reusable as SPI_CS. An emulator run of the stock application (see [Composite-image boot-path diagnosis](#composite-image-boot-path-diagnosis) or the own-device dump) may observe which GPIOs the stock firmware configures.
+
+**Architecture boundaries.** The projector is a Wi-Fi-module-only design without a TuyaMCU (confirmed in the thread): the button is a direct GPIO line, not a UART protocol. No public Tuya or BlissLights documentation describes the cable-button integration, and the patents listed for the Sky Lite Evolve (US 7,641,345; US 8,057,045; US 11,408,573, [BlissLights patent page](https://blisslights.com/pages/patents)) cover optics. The stock firmware powers on when connected, and the ESPHome firmware exposes full software on/off; the proprietary cable is required for the button itself and, under the stock firmware, for pairing.
+
 ## YAML comparison acceptance
 
 YAML variants are evaluated only after lamp-function acceptance.
