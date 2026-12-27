@@ -6,6 +6,14 @@ This guide covers the **CBU / BK7231N** board in the BlissLights Evolve. The UAR
 
 Use the **Evolve UF2, UART pinout and raw recovery image only on matching Evolve hardware**. [Evolve hardware and related models](devices/evolve.md) · [Nigecue SK20 hardware](devices/sk20.md)
 
+## USB-C power-cable button (important)
+
+The physical button is located in the **original BlissLights Evolve USB power cable** (user-reported; the cable and its electrical behavior have not yet been measured in this project). This is a different hardware fact from a button directly connected to a CBU GPIO.
+
+Therefore, **GPIO14 is not a verified mapping for this physical cable button**. The earlier `Button = GPIO14` shorthand must be treated as an unverified firmware hypothesis, not as confirmed wiring. It remains open whether the button switches the supply, communicates over USB-C or another signaling path, and how any resulting signal reaches the projector PCB.
+
+For emulator and firmware work, a simulated GPIO14 transition alone is **not** a test of the physical cable button. A test must state whether it models only a hypothetical CBU input or the actual cable/power path. Do not change YAML pull-up/pull-down settings or perform hardware measurements based only on the old GPIO14 assumption. Continue to use the original power supply for the projector and observe the laser and power safety rules below.
+
 ## Wiring
 
 **Power supply: use the projector's original power adapter.** The Waveshare FT232 USB UART Board (Type A, SKU 6170) cannot supply enough current for the projector PCB. The 3.3 V jumper sets UART logic voltage, not PCB power. **Never connect FT232 VCCIO, 3V3 or 5V to the PCB power pins.** Connect a common GND and crossed TXD/RXD only; use GND briefly for CEN reset. Disconnect all power before changing wiring.
@@ -98,9 +106,11 @@ The published configuration uses these CBU / BK7231N pins. [Firmware YAML](../fi
 | Nebula white | GPIO9 |
 | Laser | GPIO8 |
 | Motor | GPIO7 |
-| Button | GPIO14 |
+| Button (unverified firmware hypothesis) | GPIO14 |
 | Status LED | GPIO0 |
 | UART1 RX / TX | GPIO10 / GPIO11 |
+
+The physical cable button and the limits of this GPIO14 hypothesis are described [above](#usb-c-power-cable-button-important). This table is not a confirmed cable pinout.
 
 ## Adapter check (projector disconnected)
 
