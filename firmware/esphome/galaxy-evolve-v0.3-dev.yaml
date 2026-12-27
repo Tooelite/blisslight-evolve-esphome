@@ -124,8 +124,8 @@ binary_sensor:
     name: Star Button
     pin:
       number: GPIO14
-      mode: INPUT_PULLUP
-      inverted: true
+      mode: INPUT_PULLDOWN_16
+      inverted: false
     on_multi_click:
       - timing:
           - ON for at most 1s
