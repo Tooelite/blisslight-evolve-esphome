@@ -1,14 +1,55 @@
-# Emulator
+# Emulator-assisted firmware diagnosis
 
-Status: feasibility review, 27 December 2026. This is a status note, not a working emulator setup for the project firmware.
+Use [BekenEmulator](https://github.com/openshwprojects/BekenEmulator) to investigate the Evolve's BK7231N firmware without repeatedly flashing the physical projector. It is a diagnostic aid, not a substitute for hardware validation.
 
-- Upstream: [`openshwprojects/BekenEmulator`](https://github.com/openshwprojects/BekenEmulator), commit `8b462686bb638d8a378c8f2f32b746cea8af7787` from 24 December 2026, GPL-3.0.
-- The upstream build with `make -j2 cli tests` completed successfully.
-- Upstream tests: 60,869 checks in 74 suites without failures.
-- A public BK7231N test with LibreTiny 1.0.2 completed with 2/2 passing cases. This is not evidence for LibreTiny 1.14.0 or the project-specific ESPHome firmware.
-- The project-specific reference has not yet been started in the emulator: the current BK7231N loader offers no suitable app-only entry point, and no complete verified flash dump is available.
-- No conclusions about real GPIO/button behavior, Wi-Fi/API, bootloader/OTA, or electrical hardware can be drawn from these results.
-- Button investigations must account for the user-reported physical button in the original USB power cable. A simulated GPIO14 transition alone does not test that cable button; see [USB-C power-cable button](wiring.md#usb-c-power-cable-button-important).
-- Possible next step: a separate app-only loader pilot, initially with public synthetic fixtures.
+**Support level:** the public upstream baseline is buildable and testable. Project-specific support is limited to app-only startup and initialization diagnosis. A bounded diagnostic run also reached association and DHCP offer/ACK in a legacy virtual-peer model under an explicit timer-v2 assumption and without a forced MAC write. No real ESPHome API client exchange or command-driven control is established.
 
-BekenEmulator is treated as an external, commit-pinned dependency. Private firmware, private YAML configurations, credentials, readbacks, logs, IP/MAC addresses, device IDs, and private paths remain outside this repository.
+## Reference firmware identity
+
+Project-specific runs must execute the **same application bytes as the private reference UF2 flashed to the Evolve**. Verify the application byte-for-byte before execution. A local rebuild, another projector image, or a synthetic API implementation is not a substitute.
+
+The current input is app-only. It is not a complete 2 MiB flash dump and cannot validate the bootloader, full boot, or OTA path. Never rename a UF2 to BIN or fill unknown regions with assumed data.
+
+## Public baseline
+
+Build the upstream emulator and run its module tests with:
+
+```sh
+git clone https://github.com/openshwprojects/BekenEmulator.git
+cd BekenEmulator
+make -j2 cli tests
+./unittests
+```
+
+These commands test the public baseline of the checkout being tested. They do not load or validate the Evolve ESPHome application. The experimental project-specific app-only loader and its private input are not published here.
+
+## Evidence matrix
+
+| Area | Established | Not established |
+| --- | --- | --- |
+| Application input | The decrypted application matches an independent official [`ltchiptool`](https://github.com/libretiny-eu/ltchiptool) decode byte for byte. Application/header CRCs and the RBL data hash pass. | A complete verified flash image for full-boot and OTA tests |
+| CPU/startup | The LibreTiny 1.14.0 application executes real ARM instructions. Bounded runs completed without a fatal emulator error or reset-counter entry. | Sustained RTOS/ESPHome stability; this is not a long-term test |
+| Wi-Fi/IP | Under an explicit timer-v2 diagnostic assumption and without a forced MAC write, the unchanged application completed PSK derivation, association, and DHCP offer/ACK in the legacy virtual-peer model. | A production timer correction, real radio/CCMP behavior, sustained network stability, and API reachability |
+| ESPHome API | No real client exchange has been established. | Encrypted device info, entities, and state subscriptions through an established client |
+| Fog/laser/motor | GPIO/PWM initialization was observed. | Command-driven before/after virtual GPIO/PWM measurements |
+| Button | The physical cable/power/signal path is not modeled. | A test of the actual path; a GPIO14 simulation is insufficient |
+| Bootloader/OTA/hardware | These are outside the app-only run. | Separate boot-path and physical-hardware validation |
+
+The Wi-Fi result is diagnostic evidence only. It is not proof of real radio behavior, Wi-Fi CCMP, a production emulator fix, or a working ESPHome API. The established results do not justify approving firmware, YAML, or GPIO changes.
+
+## Next measurable proof goal
+
+Establish a real encrypted ESPHome API exchange over an isolated, explicitly approved loopback path, then receive device info, entities, and state updates. The acceptance criteria and order are maintained in the [emulator roadmap](emulator-roadmap.md).
+
+## Rules for diagnostic runs
+
+- Bound instruction count and wall time, and isolate project-specific runs from external networks.
+- Keep application/header CRC validation strict and treat unvalidated padding separately.
+- Missing ESPHome log lines are not a failure indicator because the supplied configuration disables ESPHome logging.
+- Treat an emulator limitation separately from a firmware defect.
+- Do not change pins or pull-up/pull-down settings solely because an emulator test appears to work. Require separate physical validation.
+- Keep private firmware, credentials, readbacks, logs, captures, device identifiers, and local paths outside this repository.
+
+## Button-specific limit
+
+The physical button is reported to be in the **original USB power cable**. Its electrical and signaling path has not been measured. GPIO14 is only an unverified firmware hypothesis; a simulated GPIO14 transition does not test the physical cable button. See [USB-C power-cable button](wiring.md#usb-c-power-cable-button-important).

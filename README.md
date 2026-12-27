@@ -1,67 +1,76 @@
-# Unofficial ESPHome Firmware for BlissLights Evolve
+# ESPHome for star projectors
 
-<img src="images/galaxy-evolve.png" alt="BlissLights Evolve projector" width="680">
+<a href="https://esphome.io/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/esphome-logo-on-dark.svg">
+    <img src="images/esphome-logo-on-light.svg" alt="ESPHome" width="160">
+  </picture>
+</a>
 
-ESPHome configuration for the BlissLights Evolve (SKY-EVOLVE-B-RCWB, Tuya CBU / BK7231N). Independent project, not affiliated with BlissLights.
+An independent ESPHome firmware project for local control of star projectors.
 
-## Current firmware
+[![Project license: MIT](images/badge-license-mit.svg)](LICENSE)
+[![Firmware: ESPHome](images/badge-firmware-esphome.svg)](https://esphome.io/)
+[![Platform: LibreTiny](images/badge-platform-libretiny.svg)](docs/build.md#reference-toolchain)
+[![Hardware: Tuya CBU / BK7231N](images/badge-hardware-bk7231n.svg)](docs/devices/evolve.md)
+[![Guide: OTA](images/badge-guide-ota.svg)](docs/ota.md)
 
-Use [`galaxy-evolve-v0.3-dev.yaml`](firmware/esphome/galaxy-evolve-v0.3-dev.yaml) with official ESPHome-dev commit **`602cbff184c105be128a01f8d61994407988a914`** (`2026.12.0-dev`). This source selects **LibreTiny 1.14.0 / Beken BDK 3.0.78** through ESPHome's upstream defaults; the YAML does not override the framework.
+## Projectors
 
-The configuration uses an SSID-directed Wi-Fi connection:
+| Model | Hardware | What is available |
+| --- | --- | --- |
+| [BlissLights Sky Lite Evolve](docs/devices/evolve.md) | `SKY-EVOLVE-B-RCWB`, Tuya CBU / BK7231N | Firmware configuration, installation and recovery guides |
+| [Nigecue SK20](docs/devices/sk20.md) | `ST60_Control_Board_V2.4`, Tuya CB3S / BK7231N | Hardware identification |
 
-```yaml
-wifi:
-  hidden: true
-```
+<img src="images/star-projectors-banner.jpg" alt="BlissLights Sky Lite Evolve and Nigecue SK20 projecting a starfield" width="680">
 
-This selects ESPHome's direct connection path without an initial scan-based BSSID/channel selection. It does **not** hide the router's network name or require a hidden router SSID. With several access points sharing the SSID, ESPHome does not first select the strongest one from its own scan. The device keeps its original hardware MAC.
+## Get started
 
-ESPHome logging is disabled in the final configuration:
+The steps below are for the **BlissLights Sky Lite Evolve**. The firmware lets you control the RGBW nebula, laser and rotation over your local network using Home Assistant.
 
-```yaml
-logger:
-  level: NONE
-  boot_log_level: NONE
-  baud_rate: 0
-```
+**Confirmed Evolve Wi-Fi fix:** Keep `wifi.hidden: true` in the supplied YAML. It selects the direct SSID connection path that worked on the tested projector; the router can keep broadcasting its SSID. [Fix and verification](docs/troubleshooting.md#confirmed-evolve-wi-fi-fix-wifihidden-true)
 
-A private build of this configuration passed validation and compilation, was UART-flashed with data verification, connected to the home Wi-Fi, and answered an encrypted ESPHome API device-info request identifying the new build on **16 November 2026**. Connection time from boot, repeated cold starts, long-term stability, OTA and all projector functions have not been separately validated. CPU/power savings from disabling logging were not measured.
+**Android app in development.** I’m building a companion app for anyone who wants to control the projector directly over their local network without setting up Home Assistant.
 
-The checked-in YAML contains **placeholders only**. Put credentials in the Git-ignored `.local.yaml` described in the build guide. Firmware binaries also contain credentials and must remain private.
+1. <img src="images/esphome-logomark.svg" width="24" height="24" alt="ESPHome">&nbsp;&nbsp; **Build the firmware.** Follow the guide to prepare your private configuration and build the firmware. [Build guide](docs/build.md)
+2. <img src="images/ltchiptool-icon.png" width="24" height="24" alt="">&nbsp;&nbsp; **Install and verify with ltchiptool.** Read the flashing and safety instructions before opening the projector. [Flashing guide](docs/flash.md)
+3. <img src="images/home-assistant-logo.svg" width="24" height="24" alt="">&nbsp;&nbsp; **Connect to Home Assistant.** Add the projector through the ESPHome integration. Start here if ESPHome is already installed. [Connection guide](docs/connect.md)
 
-## Connect with Home Assistant
-
-Find the projector's current IP address in the router. In Home Assistant, open **Settings → Devices & services → Add integration → ESPHome**, enter that IP and port **6053**, and supply the encryption key from your private YAML (`api.encryption.key`). This is a different value from the Wi-Fi or OTA password. See the [official integration guide](https://www.home-assistant.io/integrations/esphome/).
-
-The supplied YAML has no `web_server`; the normal home-network IP does not provide a browser control page. The fallback access-point captive portal serves network provisioning.
-
-## Documentation
-
-- [Build the current firmware](docs/build.md)
-- [Flash and verify](docs/flash.md)
-- [Waveshare FT232 wiring and PCB photographs](docs/wiring.md)
-- [Operational checks](docs/troubleshooting.md)
-- [Emulator feasibility status](docs/emulator.md)
-- [Original firmware recovery reference](docs/recovery.md)
+Already running ESPHome? See how to build, upload and verify an update over Wi-Fi. [OTA update guide](docs/ota.md)
 
 ## Hardware
 
-| Function | CBU / BK7231N |
-| --- | --- |
-| RGBW | GPIO6, GPIO26, GPIO24, GPIO9 |
-| Laser | GPIO8 |
-| Motor | GPIO7 |
-| Button | Physical button in original USB power cable; GPIO14 relationship unverified |
-| Status LED | GPIO0 |
-| UART1 RX / TX | GPIO10 / GPIO11 |
+| Function | CBU / BK7231N | Validation status |
+| --- | --- | --- |
+| RGBW | GPIO6, GPIO26, GPIO24, GPIO9 | Previously documented; not revalidated in the emulator |
+| Laser | GPIO8 | Previously documented; not revalidated in the emulator |
+| Motor | GPIO7 | Previously documented; not revalidated in the emulator |
+| Button | GPIO14 | Unverified hypothesis; physical button is in the original USB power cable |
+| Status LED | GPIO15 | Local template edit; not hardware-validated |
+| UART1 RX / TX | GPIO10 / GPIO11 | Documented UART assignment |
 
-See [USB-C power-cable button](docs/wiring.md#usb-c-power-cable-button-important) for the physical location and why GPIO14 is only an unverified hypothesis. A GPIO14 entry in YAML is not proof of the cable button's electrical interface.
+The current template also uses `INPUT_PULLUP` with `inverted: true` for the button input. This local edit and the GPIO15 status-LED edit are **not hardware-validated** and do not prove the cable button's electrical interface. See [USB-C power-cable button](docs/wiring.md#usb-c-power-cable-button-important) and [firmware pin assignments](docs/wiring.md#firmware-pin-assignments).
 
 Use the original projector power supply. Keep the laser electrically disconnected while the device is open. An ESPHome UF2 is an application image, not a complete raw flash dump.
 
+## Development
+
+- [Emulator-assisted firmware diagnosis](docs/emulator.md) — verified scope and evidence limits.
+- [Emulator roadmap](docs/emulator-roadmap.md) — next measurable proof steps and acceptance criteria.
+- [USB-C power-cable button](docs/wiring.md#usb-c-power-cable-button-important) — physical location, unverified GPIO14 mapping and implications for firmware and emulator tests.
+
+## License
+
+The [MIT License](LICENSE) applies to Tooelite's original contributions to the ESPHome configuration and documentation in this repository.
+
+Third-party material retains its own terms. This includes the configuration contributed by Dawk323, the original firmware archive in `firmware/recovery/`, the ESPHome logos and other third-party images.
+
 ## Credits
 
-ESPHome configuration and firmware reference: [Dawk323](https://www.elektroda.com/rtvforum/topic3984240.html); configuration feedback: [helge1](https://www.elektroda.com/rtvforum/topic3984240.html#21136263).
+[Dawk323](https://www.elektroda.com/rtvforum/topic3984240.html) provided the ESPHome configuration and original firmware reference. [helge1](https://www.elektroda.com/rtvforum/topic3984240.html#21136263) contributed configuration feedback.
 
-Upstream platform update: [ESPHome #21531](https://github.com/esphome/esphome/pull/21531). Connection option: [ESPHome Wi-Fi documentation](https://esphome.io/components/wifi/#connecting-to-multiple-networks).
+The BlissLights and Sky Lite Evolve names identify the hardware covered by this independent project. Rights to the BlissLights branding and original manufacturer firmware remain with their respective holders.
+
+The ESPHome and Home Assistant logos are trademarks of the Open Home Foundation. [Official brand assets](https://github.com/OpenHomeFoundation/brand-assets)
+
+The ltchiptool icon comes from Kuba Szczodrzyński’s ltchiptool project. [Original icon](https://github.com/libretiny-eu/ltchiptool/blob/f3d3af8dd963008f22a31017be84239b4020c19b/ltchiptool/gui/ltchiptool.ico) · [ltchiptool license](images/ltchiptool-LICENSE.txt)

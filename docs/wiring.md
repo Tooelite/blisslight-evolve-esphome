@@ -1,6 +1,10 @@
-# Waveshare FT232 USB UART Board (Type A, SKU 6170)
+# Hardware and UART wiring
 
-USB-A adapter with FT232RL, used for UART1 on the **CBU / BK7231N**. [Manufacturer specifications](https://www.waveshare.com/product/ft232-usb-uart-board-type-a.htm).
+This guide covers the **CBU / BK7231N** board in the BlissLights Evolve. The UART1 instructions use the **Waveshare FT232 USB UART Board (Type A, SKU 6170)**, a USB-A adapter with the FT232RL chip. [Adapter specifications](https://www.waveshare.com/product/ft232-usb-uart-board-type-a.htm)
+
+## Model compatibility
+
+Use the **Evolve UF2, UART pinout and raw recovery image only on matching Evolve hardware**. [Evolve hardware and related models](devices/evolve.md) · [Nigecue SK20 hardware](devices/sk20.md)
 
 ## USB-C power-cable button (important)
 
@@ -8,7 +12,7 @@ The physical button is located in the **original BlissLights Evolve USB power ca
 
 Therefore, **GPIO14 is not a verified mapping for this physical cable button**. The earlier `Button = GPIO14` shorthand must be treated as an unverified firmware hypothesis, not as confirmed wiring. It remains open whether the button switches the supply, communicates over USB-C or another signaling path, and how any resulting signal reaches the projector PCB.
 
-For emulator and firmware work, a simulated GPIO14 transition alone is **not** a test of the physical cable button. A test must state whether it models only a hypothetical CBU input or the actual cable/power path. Do not change YAML pull-up/pull-down settings or perform hardware measurements based only on the old GPIO14 assumption. Continue to use the original power supply for the projector and observe the laser and power safety rules below.
+For emulator and firmware work, a simulated GPIO14 transition alone is **not** a test of the physical cable button. A test must state whether it models only a hypothetical CBU input or the actual cable/power path. Do not change YAML pull-up/pull-down settings or perform hardware measurements based only on the old GPIO14 assumption. Continue to use the original power supply for the projector and observe the laser and power safety rules below. See [Emulator-assisted firmware diagnosis](emulator.md) for the verified scope and evidence limits of virtual checks, and the [emulator roadmap](emulator-roadmap.md) for the next acceptance tests.
 
 ## Wiring
 
@@ -44,7 +48,35 @@ Header pin order with USB-A at the bottom: **CTS#, RTS#, RXD, TXD, GND, VCCIO** 
 
 <img src="../images/evolve-pcb-pad-detail.png" alt="Close-up of PCB 3V3, TX, RX, GND and Reset pads" width="560">
 
-The PCB solder-side pads connect to the breadboard as follows:
+### Read the breadboard
+
+A solderless breadboard lets you join jumper wires temporarily by plugging them into shared contacts. The example below has 400 holes.
+
+<img src="../images/breadboard-400-tie-points.jpg" alt="White 400-hole breadboard with numbered rows, a center gap, and red and blue side rails" width="600">
+
+*BREB-01 by oomlout.* [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:400_points_breadboard.jpg) · [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/)
+
+- **Read a hole by row and column.** `10B` means row 10, column B. `12B` is two rows farther down in the same column.
+- **Each row has two groups of five connected holes.** A–E form one group and F–J form the other. The center gap separates them. For example, `6A` and `6E` share a contact, while `6F` belongs to the other group.
+- **Leave the red and blue side rails unused.** The wiring below uses only the numbered rows in the A–E group.
+
+### Choose the jumper wires
+
+Dupont jumper wires are short, reusable leads. They are common in prototypes and temporary test setups because the 2.54 mm versions fit standard breadboards and pin headers like the one on the FT232 adapter. You can plug in, move or remove the wires at those points by hand, without soldering. That makes it easy to remove the adapter after flashing.
+
+A **male** end has an exposed metal pin that plugs into a breadboard. A **female** end has a socket that slips over a header pin.
+
+| Jumper wire | Where to use it |
+| --- | --- |
+| Male–female (M–F) | Use three for **TXD**, **RXD** and **GND**. Push each female socket onto the corresponding FT232 header pin and plug the male end into the matching breadboard hole in the table below. |
+| Male–male (M–M) | Use one as the temporary **GND-to-CEN** reset bridge between `10B` and `12B`. |
+| Female–female (F–F) | Joins two exposed header pins. The breadboard connections in this layout need a male end. |
+
+The projector PCB has bare solder pads at these points. Use securely attached leads from **RX**, **TX**, **GND** and **CEN**, with a pin or solid wire end that fits the breadboard. If the PCB already has a male header fitted at those pads, use male–female jumpers there as well. Follow the signal labels when placing the wires. The colors in the table only help identify the wires in this example.
+
+### Example wiring
+
+Use the numbered breadboard rows to join each PCB lead to its matching adapter wire. [Breadboard wiring and reset diagram](#breadboard-reset-connection)
 
 | PCB pad | Breadboard (PCB side) | Breadboard (FT232 side) | FT232 |
 | --- | --- | --- | --- |
@@ -54,14 +86,31 @@ The PCB solder-side pads connect to the breadboard as follows:
 | Reset / CEN | 12A | 12B for momentary GND bridge | No direct connection |
 | 3V3 | Not connected | Not connected | Not connected |
 
-The A-E contacts within each numbered row are internally connected. Briefly bridge **10B (GND)** to **12B (CEN)** for reset, then remove the bridge.
+During the reset step, briefly bridge **10B (GND)** to **12B (CEN)** and remove the bridge.
 
 ## Breadboard reset connection
 
 <img src="../images/waveshare-breadboard-reset.png" alt="Breadboard UART and CEN reset wiring" width="680">
 
-Breadboard rows A-E are internally connected. **10B is GND** and **12A carries CEN**. Briefly bridge **10B to 12B** to reset the BK7231N, then remove the bridge.
+In the diagram, **10B shares GND with 10A**, and **12B shares CEN with 12A**. Use the male–male jumper to make the brief reset bridge shown above.
 
+## Firmware pin assignments
+
+The current template uses these CBU / BK7231N pins. [Firmware YAML](../firmware/esphome/galaxy-evolve-v0.3-dev.yaml)
+
+| Function | GPIO | Validation status |
+| --- | --- | --- |
+| Nebula red | GPIO6 | Previously documented; not revalidated in the emulator |
+| Nebula green | GPIO26 | Previously documented; not revalidated in the emulator |
+| Nebula blue | GPIO24 | Previously documented; not revalidated in the emulator |
+| Nebula white | GPIO9 | Previously documented; not revalidated in the emulator |
+| Laser | GPIO8 | Previously documented; not revalidated in the emulator |
+| Motor | GPIO7 | Previously documented; not revalidated in the emulator |
+| Button | GPIO14 | Unverified firmware hypothesis; not a confirmed cable pinout |
+| Status LED | GPIO15 | Local template edit; not hardware-validated |
+| UART1 RX / TX | GPIO10 / GPIO11 | Documented UART assignment |
+
+The current template also contains a **local, unverified button-input edit**: `INPUT_PULLUP` with `inverted: true`. Neither this setting nor the GPIO15 status-LED edit is hardware-validated. They do not establish the electrical interface of the physical USB-C cable button. Do not derive wiring or pull-up/pull-down changes from these template edits alone; see [USB-C power-cable button](#usb-c-power-cable-button-important).
 
 ## Adapter check (projector disconnected)
 
