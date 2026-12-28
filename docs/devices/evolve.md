@@ -16,6 +16,10 @@ The Evolve configuration covers model **`SKY-EVOLVE-B-RCWB`** with a **Tuya CBU 
 - Restore original Evolve firmware from a complete raw flash image. [Recovery guide](../recovery.md) · [Firmware archive](../../firmware/recovery/README.md)
 - Review firmware changes by version. [Changelog](../../CHANGELOG.md)
 
+## Firmware diagnostics
+
+- Inspect the BK7231N application in the emulator before changing firmware or wiring. [Emulator guide](../emulator.md) · [Setup](../emulator-setup.md) · [Roadmap](../emulator-roadmap.md)
+
 ## Related model
 
 **Original Sky Lite (`900-00047_A`, Blue Stars / Blue Cloud).** BlissLights documents local button controls and introduced app control with the Sky Lite 2.0. The first-generation model has no documented Wi-Fi interface. [Model manual](https://manualsfile.com/product/p1l6m5q97ns.html) · [BlissLights model comparison](https://blisslights.com/blogs/blisslights/sky-lite-2-0-vs-evolve-best-galaxy-lights)
