@@ -1,40 +1,55 @@
 # Emulator roadmap
 
-## Goal
+This roadmap turns the current app-only process smoke into a script-controlled virtual BlissLights Evolve. Each phase has its own acceptance evidence; a later phase does not retroactively satisfy an earlier one.
 
-The emulator shall operate as a **script-controlled virtual BlissLights Evolve lamp**. It shall execute the **unchanged application bytes from the verified private reference**, expose the real ESPHome API, and provide measurable virtual GPIO/PWM states for fog, laser, and motor control **for channels actually virtualized by the emulator**. Physical actuator behavior is outside emulator acceptance. A local rebuild, synthetic API server, boot banner, DHCP lease, or live PID does not satisfy this goal.
+[Target](#target) · [Status](#status-and-next-action) · [Lamp acceptance](#lamp-function-acceptance) · [Pre-OTA gate](#pre-ota-emulator-gate) · [Reference evidence](#reference-evidence)
 
-## Current implementation status
+## Target
 
-**2026-12-28 · [Own-device full dump](#own-device-full-dump) closed via the verified reconstruction alternative.** The private archive contains a full-size image of the recovered ESPHome installation. Direct full-range UART acquisition remains unverified. Emulator boot and physical restoration are separate tests.
+The emulator shall execute the unchanged application bytes from the verified private reference and expose the behavior of a real Evolve lamp. The target provides:
 
-Established now: the pinned app-only build, local YAML configuration read with the Python standard library, the fixed portable `scripts/emulator/emulator-tmp/` tree, argument-free start/stop, a small strict config reader, direct process launch under GNU `timeout`, command-specific dependency preflight, optional external SHA-256 pin, strict loader checks, LibreTiny banner smoke, and verified cleanup. The default `emulator_env.EMU_MAX_INSNS` is `"0"` (upstream unlimited), while `wall_seconds: 300` remains the outer bound. A real app-image start with the dependency-free runner and system Python without PyYAML completed loader validation, passed 0-, 5-, and 15-second alive checks with the configured command and environment and an unchanged source hash, and stopped with clean runtime removal. Nine focused public tests cover strict YAML round-trips, direct start and idempotent stop, invalid input, wall limits, startup cleanup, unknown runtime files, YAML setup provisioning, active-run setup refusal, missing commands, and concurrent start/stop. This real-app run was unpinned and emitted the expected warning; the short smoke does not prove approved input identity, long-duration stability, or API acceptance. Detailed evidence and limits are recorded in [Emulator-assisted firmware diagnosis](emulator.md).
+- A real encrypted ESPHome API with device info, entities and state updates.
+- Reproducible virtual GPIO/PWM measurements for every covered fog, laser and motor channel.
+- Argument-free `start`, `publish`, `status` and `stop` commands with verified cleanup.
 
-Not established: real ESPHome `publish`/client `status`, device info/entities/states, command-driven fog/laser/motor measurements, button behavior, bootloader/OTA, an exact-byte UF2 pre-OTA gate, radio performance, long-duration stability, LAN publication, Android discovery, and physical hardware acceptance. The covered emulator criteria below remain open; non-virtualizable properties follow the separate scope rule below instead of becoming emulator failures.
+A local rebuild, synthetic API server, boot banner, DHCP lease or live PID does not satisfy this goal. Physical actuator behavior requires separate hardware acceptance.
 
-## Lamp service interface
+## Status and next action
 
-Use the [setup guide](emulator-setup.md) to prepare the emulator, then set `app_image` in the ignored `config.yaml` to the valid private app container.
+| Workstream | Current state | Next proof |
+| --- | --- | --- |
+| Setup and lifecycle | Pinned build, strict local YAML, isolated argument-free start/stop and nine focused tests are implemented. | Preserve this behavior while adding network resources and cleanup. |
+| App-only startup | Loader, CRC/RBL checks and 0/5/15-second alive checks pass. Long-duration stability remains unproven, and the unpinned smoke does not establish approved identity. | Use the validated input for the real-client test in phase 3. |
+| Wi-Fi and ESPHome API | Current start uses `--unshare-net`. `publish.sh` and `status.sh` do not exist, and no real client exchange has been established. | Complete phases 1 to 3. |
+| Lamp functions | GPIO/PWM initialization was observed, but no command-driven before/after measurements exist. | Complete phase 4 for every covered channel. |
+| LAN and Android | No LAN publication, mDNS advertisement or Android runtime test exists. | Complete phase 5 only after the host API works and separate approval is granted. |
+| Bootloader, OTA and YAML | App-only input cannot validate these areas. Composite boot, the exact-byte UF2 gate and YAML comparison are not implemented. | Complete phase 6 after lamp-function acceptance. |
+| Radio, stability and hardware | Real radio performance, long-duration stability and physical behavior are not established by the current smoke. | Keep these as separate evidence and hardware work, not as implicit emulator claims. |
+
+The available commands are:
 
 ```bash
 scripts/emulator/setup.sh
-# Edit scripts/emulator/config.yaml and set app_image before start.sh.
 scripts/emulator/start.sh
 scripts/emulator/stop.sh
 ```
 
-The following lamp-service commands are planned. Their public command scripts shall be argument-free; network and client settings shall come from the ignored local `scripts/emulator/config.yaml`.
+Set `app_image` in the ignored `scripts/emulator/config.yaml` before start. The [setup guide](emulator-setup.md) defines the accepted input and current keys; [verification status](emulator.md#verification-status) records the evidence and its limits.
 
-```bash
-scripts/emulator/start.sh
-scripts/emulator/publish.sh
-scripts/emulator/status.sh
-scripts/emulator/stop.sh
-```
+**Next action:** begin with phase 1, the required virtual Wi-Fi peer. No LAN publication, firewall change or router access is authorized by this roadmap.
 
-The reference input shall resolve byte-for-byte to the application in the verified private Evolve UF2. The current start input is the complete encoded BK7231N app container, not a renamed UF2 or partial dump. A UF2 shall not be renamed to BIN, replaced by a rebuild, or completed with assumed flash contents. App image, emulator path, emulator arguments/environment, and lifecycle limits come from the mandatory `config.yaml`; no path exports or start/stop arguments are used. The argument list contains one `{app_image}` placeholder, and the small runner resolves it before starting the configured command directly under GNU `timeout`. A missing config or invalid `app_image` aborts before runtime creation. Start binds the configured image directly read-only and does not copy, rename, search for, or assume an image.
+## Wi-Fi peer and network config
 
-Planned config additions, not implemented by the current scripts:
+**Phase 1 - Establish the network foundation.**
+
+The actual application requires a virtual Wi-Fi peer before its API can work. A legacy diagnostic reached association and DHCP under an explicit timer-v2 assumption and without a forced MAC write. Current `start.sh` has not reproduced that result, so the peer and any required timer correction must be established through the current scripts rather than assumed from the old observation.
+
+1. Identify the peer settings required by the actual image and the pinned emulator. Keep the SSID, passphrase and API key private.
+2. Add network config validation and command-specific preflight. The current strict reader does not accept the planned keys below.
+3. Attach Wi-Fi peers and port forwards at emulator startup. `start.sh` must read network config before launch; without network config, the current `--unshare-net` behavior remains unchanged.
+4. Reproduce the required association and DHCP exchange through the current scripts. Treat this as network setup evidence, not proof of real radio, Wi-Fi CCMP or ESPHome API behavior.
+
+Planned config additions for phases 1 to 3:
 
 ```yaml
 api_encryption_key: null
@@ -48,129 +63,165 @@ network:
   mdns_enabled: false
 ```
 
-`port` applies to both the emulated API and its host publication, giving `6053:6053`. The emulated lamp contract takes precedence over host mapping and synthetic test fixtures. If TCP port `6053` is unavailable, preflight shall fail; an alternate host port requires explicit configuration and must be labeled as non-standard, never as a silent fallback.
+Before a credentialed run, review the upstream CLI's process-argument exposure. Never log the API key or Wi-Fi passphrase.
 
-`wifi_role`, `wifi_ssid`, and `wifi_passphrase` are placeholders for the private virtual-peer settings required by the actual image. The API key and Wi-Fi passphrase must never be logged; the upstream CLI's process-argument exposure must be reviewed before a real credentialed run.
+**Phase acceptance:** the extended scripts shall establish the required virtual peer and clean it up reliably. A packet log or DHCP lease alone does not complete the later API phases.
 
-`mode: "host"` is the first real-client proof path. `mode: "lan"` requires a separate explicit approval, an explicitly configured non-loopback host LAN address, and a correspondingly scoped host proxy and firewall rule. `mdns_enabled` controls a separate host-side advertisement. `--net-out`, cloud access, and router administration are not part of this plan.
+## Host API publication
 
-Upstream Wi-Fi peers and port forwards are attached at emulator startup, so `start.sh` must read the network config before launch; `publish.sh` must not reconfigure or restart a running emulator. With no `network` config, the current `--unshare-net` behavior remains unchanged. Host and LAN modes intentionally share the host network namespace: the upstream forward binds only to host loopback, and only the separately managed LAN proxy may bind the approved host LAN address. This reduces the network isolation of the emulator binary and therefore requires explicit approval. The implementation shall record and clean up the emulator, proxy, and mDNS processes independently.
+**Phase 2 - Publish the lamp on its own API port.**
 
-Implementation order: first establish the required virtual Wi-Fi peer; then add config validation and command-specific preflight; then implement `publish`/`status` with minimal smoke checks; then prove a real `aioesphomeapi` exchange in host mode. Only after that may separately approved LAN manual connection, mDNS discovery, and Android identity confirmation follow. The real client and optional mDNS dependencies shall be pinned in an ignored virtual environment under `emulator-tmp/`, not installed globally. Package download or installation requires separate approval.
+The emulated lamp contract takes precedence over host mapping and synthetic fixtures. The API shall use TCP port `6053` on both the emulated lamp and its host publication (`6053:6053`). If that port is unavailable, preflight shall fail. An alternate host port requires explicit configuration and a non-standard label; it must never be a silent fallback.
 
-| Command | Required behavior | Acceptance evidence |
-| --- | --- | --- |
-| `start` | Require `config.yaml`; validate its exact app container and the mandatory internal format/CRC/RBL checks; apply an external SHA-256 pin only when configured; create `emulator-tmp/runtime/`; bind the source directly read-only without copying it; start a bounded emulator with the configured network mode; record PID/log and cleanup state. | Input checks and one process-identity record are kept in the ignored portable runtime, GNU `timeout` enforces the configured wall limit, and the emulator starts without a supervisor or separate launch/state files. An unpinned diagnostic start is explicitly marked and does not prove approved input identity. |
-| `publish` | Establish the required virtual Wi-Fi peer and publish emulated API TCP port `6053` through the configured path. The planned mapping is `6053:6053` on host and device; LAN mode additionally requires an explicitly approved host-address proxy. | A real client connects through the configured host address and port. TCP reachability alone is not API acceptance. |
-| `status` | Query a real `aioesphomeapi` client with the private API key from `config.yaml`; a PID or open socket alone is insufficient. | `connect()` and `device_info_and_list_entities()` return compatible device info and a non-empty entity list. |
-| `stop` | Terminate the recorded processes and remove forwarding, publication, and temporary runtime resources; clean up on errors/signals and be idempotent. | Processes, API port/forwarder, any mDNS advertisement, and `emulator-tmp/runtime/` are verifiably gone; build and source images remain. |
+Implement `publish.sh` as an argument-free command that reads the ignored local config. Host mode is the first proof path through `127.0.0.1:6053`. Because upstream peers and forwards attach at startup, `publish.sh` must not reconfigure or restart a running emulator.
 
-### Android client findings and network plan
+**Phase acceptance:** a real client can connect through the configured host address and TCP port `6053`. TCP reachability alone is insufficient; phase 3 must prove the ESPHome protocol exchange.
 
-Read-only source inspection of [the Android app](https://github.com/Tooelite/blisslight-evolve-esphome-android/tree/3380815e34a02d20f4ba8de080c21267bfbee408) established the following interface; this was not an Android runtime test:
+## Real-client status
 
-- The [app guide](https://github.com/Tooelite/blisslight-evolve-esphome-android/blob/3380815e34a02d20f4ba8de080c21267bfbee408/README.md) documents manual hostname/IP entry, a separately configurable port with default `6053`, the private `api.encryption.key`, and confirmation of the reported device identity. It requires encrypted ESPHome Native API version 1.20 or newer.
-- [EspHomeDiscovery.kt](https://github.com/Tooelite/blisslight-evolve-esphome-android/blob/3380815e34a02d20f4ba8de080c21267bfbee408/app/src/main/java/dev/evolve/data/esphome/EspHomeDiscovery.kt) uses Android `NsdManager` DNS-SD for `_esphomelib._tcp.`, resolves the advertised host and port, and rejects loopback addresses. [Endpoint.kt](https://github.com/Tooelite/blisslight-evolve-esphome-android/blob/3380815e34a02d20f4ba8de080c21267bfbee408/app/src/main/java/dev/evolve/data/esphome/Endpoint.kt) accepts ports `1..65535` and validates a 32-byte non-zero encryption key.
+**Phase 3 - Prove the ESPHome API with a real client.**
 
-Consequently, manual Android testing needs only the approved host LAN address, TCP port `6053`, and the same private API key after the real API works. "Find lamp" additionally needs a host-side mDNS responder on UDP port `5353`, advertising `_esphomelib._tcp.`, the non-loopback host LAN address, and TCP port `6053`. BekenEmulator has mDNS packet logging but no established ESPHome discovery responder. A separate router client with its own IP/MAC is not required. LAN publication, the host proxy, firewall changes, mDNS, and any router access each require explicit approval.
+Implement `status.sh` with a real `aioesphomeapi` client and the private `api_encryption_key` from the local config. The target command interface is:
 
-Lifecycle acceptance requires `start → publish → status` to expose device info and entities through a real client, followed by `stop` with verified removal of the processes, API port/forwarder, publication, and portable runtime resources. Manual Android connection and mDNS discovery are subsequent separate checks. The current app-only start/stop smoke does not satisfy this lifecycle acceptance because `publish` and real-client `status` remain unimplemented.
+```bash
+scripts/emulator/start.sh
+scripts/emulator/publish.sh
+scripts/emulator/status.sh
+scripts/emulator/stop.sh
+```
+
+All four commands shall be argument-free and read their settings from the ignored local config.
+
+| Command | Required acceptance evidence |
+| --- | --- |
+| `start` | Validate the exact input and internal format/CRC/RBL checks, apply an external SHA-256 pin only when configured, bind the source read-only, and start the configured network mode under GNU `timeout`. Keep one process-identity record and the log in the ignored runtime. An unpinned start is labeled and does not prove approved identity. |
+| `publish` | Establish the required virtual peer and publish TCP `6053` through the configured path. A real client connects through that address and port; TCP reachability alone is insufficient. |
+| `status` | Use the private key from `config.yaml`. `connect()` and `device_info_and_list_entities()` return compatible device info and a non-empty entity list. A PID or open socket is insufficient. |
+| `stop` | Clean up idempotently on success, errors and signals. Emulator, forwarder, API port and any mDNS advertisement are gone; runtime is removed; build and source images remain. |
+
+Lifecycle acceptance is `start -> publish -> status -> stop` with real device info and entities, followed by verified resource removal. The current app-only start/stop smoke does not satisfy it.
+
+### Isolation and resource cleanup
+
+Planned host and LAN modes share the host network namespace and therefore reduce the emulator's isolation. The upstream forward may bind only to host loopback. A separately managed LAN proxy may bind the approved LAN address in phase 5.
+
+Record and clean up the emulator, proxy and mDNS processes independently. `--net-out`, cloud access and router administration are outside this plan.
+
+Pin real-client and optional mDNS dependencies in an ignored virtual environment under `emulator-tmp/`, not globally. Package download or installation requires separate approval.
 
 ## Lamp-function acceptance
 
-**Scope rule.** Emulator acceptance is limited to capabilities actually virtualized and measurable in the pinned emulator. Before each acceptance run, freeze a coverage matrix for the API and every fog, laser, and motor GPIO/PWM channel. Record each item as `covered`, including its command, pin or signal, and expected before/after measurement, or as `not virtualized`, including the reason and the affected property. A failed `covered` test may not be reclassified afterwards to obtain a pass.
+**Phase 4 - Measure every capability that the emulator actually virtualizes.**
 
-| Coverage state | Meaning | Effect on emulator acceptance |
+Freeze a coverage matrix before the acceptance run. Include the API and every fog, laser and motor GPIO/PWM channel, with its command, pin or signal, and expected before/after measurement.
+
+| Classification | Meaning | Effect on acceptance |
 | --- | --- | --- |
-| `covered` | The capability is implemented and can be measured in the emulator. | Every covered test shall be executed with the unchanged reference and shall meet its frozen expected result. |
-| `not virtualized` | The capability or physical property cannot be represented or measured in the emulator. | Document the coverage limit. It is neither a failed test nor a blocker for this emulator acceptance. |
+| `covered` | The emulator implements the capability and the defined interface can measure it. | Every covered test shall pass with the unchanged reference and its frozen expected result. |
+| `not virtualized` | The emulator cannot represent or measure the capability or physical property. | Document the reason and affected property. It is neither a failed test nor a blocker. |
 
-When every `covered` test passes, the emulator acceptance passes within this declared scope; `not virtualized` entries do not prevent that pass. A separate hardware acceptance may evaluate physical properties under its own explicitly authorized criteria. It is a different acceptance layer and does not change the emulator result.
+A failed `covered` test may not be reclassified afterwards to obtain a pass. Emulator acceptance passes only when every covered test passes within this declared scope. Separate hardware acceptance does not change that emulator result.
 
-For items marked `covered`, the lamp-function tests are:
+Required evidence:
 
-- A bounded run continues without a reset loop or emulator run error.
-- `connect()`, `device_info_and_list_entities()`, and `subscribe_states()` return device info, a non-empty entity list, and at least one real state update.
-- For every covered fog, laser, or motor channel, a separate command through the real API produces a documented, reproducible before/after virtual GPIO/PWM measurement at the defined interface. For a GPIO-only acceptance, this is sufficient for the covered **control-signal criterion**; it is not a measurement of physical actuator behavior. A log line, GPIO initialization, or live PID alone is insufficient.
-- Physical USB-C cable-button behavior is outside the emulator scope until its actual power/signal path is established; a GPIO14 simulation alone is not physical proof and is not a hard abort criterion.
+1. A bounded run continues without a reset loop or emulator run error.
+2. Real `connect()`, `device_info_and_list_entities()` and `subscribe_states()` calls return compatible device info, a non-empty entity list and at least one real state update.
+3. For every covered fog, laser or motor channel, a separate real-API command produces a documented, reproducible before/after virtual GPIO/PWM measurement at the defined interface.
+4. Every non-virtualized property has a documented reason and affected behavior.
 
-App-only boot, association/DHCP, GPIO initialization, or a live process does not satisfy these covered tests.
+A log line, GPIO initialization or live PID alone is insufficient. GPIO-only evidence satisfies the covered control-signal criterion, not physical actuator behavior.
 
-**Peripheral and physical limits.** The emulator has no physical nebula, motor, or laser. It does not prove motor movement, load-dependent electrical behavior, laser optical output or power, and hardware safety. Virtual GPIO/PWM measurements, where implemented, are control-signal evidence only. Non-virtualized properties are outside the emulator scope as defined above, not hard abort criteria. A previous observation on the project's own device recorded startup with the nebula and motor disconnected and the USB-C cable button non-functional; the firmware did not require those actuators for startup. This supports boot-path testing only and is not evidence of physical actuator operation.
+### Physical limits
+
+The emulator has no physical nebula, motor or laser. Motor movement, laser optical output or power, electrical load behavior and hardware safety remain hardware tests. Physical USB-C cable-button behavior is outside emulator scope until its actual power/signal path is established; a GPIO14 simulation is not a hard abort criterion.
+
+## LAN and Android acceptance
+
+**Phase 5 - Test the approved client paths after the host API works.**
+
+LAN mode requires separate explicit approval, a configured non-loopback host LAN address and a correspondingly scoped host proxy and firewall rule. Manual Android connection then uses that approved host address, TCP port `6053` and the same private 32-byte non-zero API key. The app requires encrypted ESPHome Native API version 1.20 or newer, and the reported device identity must be confirmed. A separate router client with its own IP/MAC is not required.
+
+"Find lamp" is a separate discovery test. A host-side mDNS responder shall use UDP port `5353` and advertise `_esphomelib._tcp.`, the approved non-loopback host address and TCP port `6053`. Android's `NsdManager` resolves that service and rejects loopback addresses. BekenEmulator has mDNS packet logging, but no ESPHome discovery responder is established.
+
+LAN publication, the host proxy, firewall changes, mDNS and any router access each require explicit approval. Manual connection and mDNS discovery are separate acceptance checks.
+
+Android source references:
+
+- [App guide](https://github.com/Tooelite/blisslight-evolve-esphome-android/blob/3380815e34a02d20f4ba8de080c21267bfbee408/README.md)
+- [Discovery implementation](https://github.com/Tooelite/blisslight-evolve-esphome-android/blob/3380815e34a02d20f4ba8de080c21267bfbee408/app/src/main/java/dev/evolve/data/esphome/EspHomeDiscovery.kt)
+- [Endpoint validation](https://github.com/Tooelite/blisslight-evolve-esphome-android/blob/3380815e34a02d20f4ba8de080c21267bfbee408/app/src/main/java/dev/evolve/data/esphome/Endpoint.kt)
 
 ## Composite-image boot-path diagnosis
 
-A separately labeled composite input extends emulator coverage beyond the app-only run after lamp-function acceptance. The [reconstructed own-device image](#own-device-full-dump) is also planned for a separately labeled diagnostic run after lamp-function acceptance; it is not an input for the current app-only `start.sh`.
+**Phase 6a - Extend input coverage after lamp-function acceptance.**
 
-**Composite construction.** Copy the public 2 MiB donor dump from `firmware/recovery/` and replace only the app partition (offset `0x011000`, Tuya default layout) with the decrypted application from the verified private reference UF2, applying Beken CRC16 striping exactly as ltchiptool does on hardware. Bootloader, OTA/download, calibration, and storage regions remain unchanged donor bytes. A simple byte concatenation, a UF2 renamed to BIN, or padding with assumed contents is not a composite under this section.
+A separately labeled synthetic 2 MiB image can extend the diagnosis beyond app-only execution. It combines a verified public donor with the decrypted reference application. The reconstructed own-device image is also reserved for a separately labeled diagnostic run at this stage; neither input is accepted by the current app-only `start.sh`.
 
 | Step | Required behavior | Acceptance evidence |
 | --- | --- | --- |
-| Donor verification | Extract the archive and verify the raw dump byte-for-byte against the [documented SHA-256](../firmware/recovery/SHA256SUMS) before copying. | Verified hash recorded in the ignored portable runtime. |
-| App insertion | Insert the reference application at the app partition with correct CRC16 striping; all other regions unchanged. | App bytes re-verified byte-for-byte against the reference UF2 after insertion. |
-| Boot-path run | A bounded, isolated run boots the composite: the bootloader validates RBL header/CRCs and transfers control to the ESPHome application. | UART transcript shows bootloader validation and application start, without emulator run error or reset-counter entry. |
+| Donor verification | Extract the public 2 MiB donor from `firmware/recovery/` and verify the raw dump byte-for-byte against `firmware/recovery/SHA256SUMS` before copying. | The verified hash is recorded in the ignored portable runtime. |
+| App insertion | At offset `0x011000` in the Tuya default layout, replace only the app partition with the decrypted reference UF2 application. Apply Beken CRC16 striping exactly as ltchiptool does on hardware. Keep bootloader, OTA/download, calibration and storage regions as donor bytes. | The inserted app matches the reference byte-for-byte and every other region remains unchanged. |
+| Boot-path run | Execute the composite in a bounded, isolated run. | UART shows bootloader RBL/header and CRC validation followed by application start, without emulator error or reset-counter entry. |
 
-**Scope and labeling.** The composite is a synthetic diagnostic input: donor base plus reference application. It is not a dump of any physical device and does not establish device-specific behavior (calibration, MAC), radio behavior, or the OTA write path; the OTA path into the download partition requires a separate bounded test with its own acceptance criteria. The composite contains the private reference application and must stay out of tracked files. Any copy inside this checkout is confined to ignored `scripts/emulator/emulator-tmp/`, subject to the rules in [Emulator-assisted firmware diagnosis](emulator.md).
+Simple concatenation, a renamed UF2 or assumed padding is not a composite. The result is a synthetic diagnostic input, not a physical-device dump, and does not establish device-specific calibration, MAC, radio behavior or OTA writes. Writing the OTA/download partition requires a separate bounded test with its own acceptance criteria.
 
-## Own-device full dump
+The composite contains the private reference application. Keep it and its logs in ignored `scripts/emulator/emulator-tmp/`, never in tracked files.
 
-**Closed on 28 December 2026 with a reconstructed 2 MiB ESPHome image.** A direct, verified read of sector 0 remains unavailable. Label the image as reconstructed in every emulator result. [Acquisition and verification](bootloader-reconstruction.md) · [UART backup procedures](flash.md#uart-backup-procedures)
+## Pre-OTA emulator gate
+
+**Phase 6b - Validate the exact UF2 intended for transfer.**
+
+> [!IMPORTANT]
+> This gate is not implemented. The roadmap currently authorizes no OTA transfer.
+
+Every UF2 application image intended for transfer to the projector must pass the applicable gate using the exact bytes that will be written.
+
+| Gate | Required behavior | Acceptance evidence |
+| --- | --- | --- |
+| Exact-byte minimum | Validate BK7231N UF2 metadata and flash address ranges, record the file hash, and execute the exact UF2 in a bounded, isolated emulator run. | No fatal emulator error, reset loop or reset-counter entry. Hash and run limits are recorded in the ignored portable runtime. |
+| Exact-byte full | After lamp-function acceptance, additionally publish the API through an explicitly approved host or LAN path and query it with a real `aioesphomeapi` client. | `connect()` and `device_info_and_list_entities()` return compatible device info and a non-empty entity list for the exact image. |
+
+Current scripts accept only a fixed-size encoded app container and reject UF2 input. They do not validate UF2 metadata or flash ranges and do not execute the exact UF2 bytes. A UF2-to-app-container conversion may support a separately labeled app-only diagnosis only when its byte relationship to the UF2 is proven. It is not exact UF2 execution or OTA approval.
+
+Once the required gate exists, transfer only an image that passed it. A failed gate is a finding about the image, not proof of a firmware defect. The gate does not replace the image checks in the [OTA guide](ota.md) or establish radio behavior.
+
+## YAML comparison acceptance
+
+**Phase 6c - Attribute differences only after the reference acceptance works.**
+
+1. Freeze the emulator build, reference input, network, client, command sequence and runtime limits.
+2. Run the unchanged reference and a minimal, separately named YAML variant under identical conditions with the same test script.
+3. Compare device info, entities, states and before/after GPIO/PWM traces. Attribute only reproducible differences to YAML.
+4. Require separate explicit hardware authorization, backup and flash/readback verification before any physical transfer.
+
+---
+
+## Reference evidence
+
+This hardware evidence constrains the emulator phases. It is not a set of additional emulator phases.
+
+### Own-device full dump
+
+The existing 2 MiB own-device image is **reconstructed**. A direct verified sector-0/full-range read and physical restoration remain unproven. [Acquisition and verification](bootloader-reconstruction.md) · [UART backup procedures](flash.md#uart-backup-procedures)
 
 | Acceptance check | Result |
 | --- | --- |
 | Account for every flash range | The first 510 bytes came from a matching reference. All remaining bytes came from the projector. The complete bootloader matched the verified recovery donor. |
-| Verify the image and preserve provenance | Bootloader frame and RBL checks passed. The private archive was unpacked and verified. It includes the image, provenance and region hashes. |
+| Verify the image and preserve provenance | Bootloader frame and RBL checks passed. The private archive was unpacked and verified and includes the image, provenance and region hashes. |
 | Identify the installed application | Both UF2 write regions matched the reference build. The archived YAML uses GPIO14 with `INPUT_PULLDOWN_16` and `inverted: false`. |
 | Identify the failed OTA image | The download area starts with 4 KiB of erased bytes. No complete failed image could be identified in the remaining data. |
 
-**Next step.** After [lamp-function acceptance](#lamp-function-acceptance), run the [boot-path checks](#composite-image-boot-path-diagnosis) with the input identified in the result. Physical restoration, OTA acceptance and button operation remain separate checks. Keep all device images, logs and identifiers out of tracked files; user-provided repo-internal images and disposable emulator logs/runtime state inside this checkout stay inside ignored `scripts/emulator/emulator-tmp/`.
+After lamp-function acceptance, use the identified input only for the labeled [boot-path checks](#composite-image-boot-path-diagnosis). Physical restoration, OTA acceptance and button operation remain separate checks. Keep device images, logs and identifiers out of tracked files; repo-internal copies belong in ignored `scripts/emulator/emulator-tmp/`.
 
-## Cable-button evidence base
+### Cable-button evidence base
 
-External findings about the USB-C cable button, collected on 2026-12-27. They inform emulator tests; they do not replace physical validation of the project's own device.
+External same-model reports provide a firmware hypothesis, not validation of this project's cable or PCB. Dawk323 reported the cable button working on GPIO14 under OpenBeken and ESPHome, and helge1 confirmed the shared ESPHome configuration as working.
 
-**External empirical evidence (same model).** In the [Elektroda build thread](https://www.elektroda.com/rtvforum/topic3984240.html) for this projector, Dawk323 (source of the reference configuration and the recovery dump) reports the cable button working on GPIO14 under OpenBeken (`"14": "Btn;5"`) and under ESPHome; helge1 confirmed the shared ESPHome configuration as working. The working reference configures the pin as `INPUT_PULLDOWN_16` with `inverted: false`, implying a line that idles LOW and reads HIGH while pressed. The same pin set is recorded in the [OpenBeken device database](https://github.com/OpenBekenIOT/webapp/commit/6e8ab382203a3cbe449f829a518a8ab31ac0e7af) for `SKY-EVOLVE-B-RCWB`. GPIO14 has external empirical support as the cable-button input line; it remains unvalidated on the project's own device.
+- [Elektroda build thread](https://www.elektroda.com/rtvforum/topic3984240.html)
+- [OpenBeken device database](https://github.com/OpenBekenIOT/webapp/commit/6e8ab382203a3cbe449f829a518a8ab31ac0e7af)
 
-**Consequences for virtual button tests.**
+The working reference configures GPIO14 as `INPUT_PULLDOWN_16` with `inverted: false`, implying an idle-LOW line that reads HIGH while pressed. A virtual LOW-to-HIGH transition models that firmware input; HIGH-to-LOW does not match the reference. The pin remains unvalidated on this device.
 
-- A virtual GPIO14 LOW→HIGH transition models the externally evidenced line behavior; a HIGH→LOW transition does not.
-- A simulated press remains a firmware-level model of an evidenced input line. It does not establish the physical power/signal path of the project's own cable, so the lamp-function exclusion of the cable button is unchanged.
-**Deployment findings.** The private build records and readback establish the installed configuration.
+A simulated press does not establish the physical USB-C power or signal path and does not change the lamp-function exclusion. Verify the entity and its behavior, then check the cable, receptacle, GPIO14 signal path and hardware variant separately. Configuration alone is not physical proof. See [USB-C power-cable button](wiring.md#usb-c-power-cable-button-important) and [firmware pin assignments](wiring.md#firmware-pin-assignments).
 
-1. **Reference build input.** The archived reference YAML configures Star Button on GPIO14 with `INPUT_PULLDOWN_16` and `inverted: false`. The temporary active-low template edit on 27 December 2026 was reverted.
-2. **Recovery and OTA.** Both regions written by the recovery UF2 match the installed bytes. The OTA area retains no identifiable complete failed image. A negative search cannot establish what ran before recovery.
-3. **Still open.** Verify the entity and its behavior, then check the cable, receptacle, GPIO14 signal path and hardware variant. The configuration alone does not establish physical button operation. The [pre-OTA emulator gate](#pre-ota-emulator-gate) remains open.
-
-**Cable-button LED.** The cable-button assembly contains an LED that the stock firmware drove and that stopped working after third-party flashing (thread report). GPIO15 (`P15`, module pin 21) is an unverified candidate for its drive line; the [Tuya CBU datasheet](https://developer.tuya.com/en/docs/iot/cbu-module-datasheet?id=Ka07pykl5dk4u) documents P15 only as a common GPIO reusable as SPI_CS. An emulator run of the stock application (see [Composite-image boot-path diagnosis](#composite-image-boot-path-diagnosis) or the own-device dump) may observe which GPIOs the stock firmware configures.
-
-**Architecture boundaries.** The projector is a Wi-Fi-module-only design without a TuyaMCU (confirmed in the thread): the button is a direct GPIO line, not a UART protocol. No public Tuya or BlissLights documentation describes the cable-button integration, and the patents listed for the Sky Lite Evolve (US 7,641,345; US 8,057,045; US 11,408,573, [BlissLights patent page](https://blisslights.com/pages/patents)) cover optics. The stock firmware powers on when connected, and the ESPHome firmware exposes full software on/off; the proprietary cable is required for the button itself and, under the stock firmware, for pairing.
-
-## Pre-OTA emulator gate
-
-**Incident.** An OTA update on 2026-12-27 soft-bricked the lamp. UART recovery restored the application. The remaining OTA data could not establish the cause.
-
-**Requirement.** Every UF2 application image intended for transfer to the projector must pass the emulator gate below before the transfer. The exact bytes that will be transferred are the bytes that are tested.
-
-| Stage | Required behavior | Acceptance evidence |
-| --- | --- | --- |
-| Exact-byte UF2 minimum gate (**not implemented**) | Validate the UF2 metadata and flash address ranges for BK7231N, record the file hash, then execute the exact UF2 bytes intended for transfer in a bounded, isolated emulator run. | No fatal emulator error and no reset loop or reset-counter entry; hash and run limits recorded in the ignored portable runtime. |
-| Exact-byte UF2 full gate (**not implemented**; after lamp-function acceptance) | Additionally publish the API over the explicitly approved host or LAN path and query it with a real `aioesphomeapi` client. | `connect()` and `device_info_and_list_entities()` return device info and a non-empty entity list for the exact image. |
-
-**No OTA transfer is currently authorized by this emulator roadmap.** The current scripts accept only one fixed-size encoded app container and explicitly reject UF2; they do not validate UF2 metadata or flash ranges and do not execute the exact UF2 bytes. A verified UF2-to-app-container conversion may support a separately labeled app-only diagnosis only when its byte relationship is proven, but it must not be represented as exact UF2 execution or used as OTA approval.
-
-Once the required gate exists, an OTA transfer is performed only for an image that passed it. A failed gate is a finding about the image, not a firmware defect claim; diagnose it separately. The gate does not replace the image checks in the OTA guide and does not establish radio behavior.
-
-## YAML comparison acceptance
-
-YAML variants are evaluated only after lamp-function acceptance.
-
-1. Freeze the emulator build, reference input, network, client, command sequence, and runtime limits.
-2. Run the unchanged reference and a minimal, separately named YAML variant under identical conditions with the same test script.
-3. Compare device info, entities, states, and before/after GPIO/PWM traces. Attribute only reproducible differences to YAML.
-4. Require separate explicit hardware authorization, backup, and flash/readback verification before any physical transfer.
-
-## Technical limits
-
-An app-only input is not a complete 2 MiB flash dump and does not establish bootloader/OTA behavior. Emulator results do not establish radio performance, electrical stability, physical laser output, motor movement, or hardware release.
-
-Technical background: [Emulator-assisted firmware diagnosis](emulator.md).
+The cable-button assembly also contains an LED. A thread report says the stock firmware drove it and that it stopped working after third-party flashing. GPIO15 (`P15`, module pin 21) is an unverified candidate for its drive line; the [Tuya CBU datasheet](https://developer.tuya.com/en/docs/iot/cbu-module-datasheet?id=Ka07pykl5dk4u) documents P15 only as a common GPIO reusable as SPI_CS. A stock-application composite or own-device run may show which GPIOs the firmware configures, but that is not physical LED validation.
