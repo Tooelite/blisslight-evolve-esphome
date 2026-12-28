@@ -10,9 +10,26 @@ Project-specific runs must execute the **same application bytes as the private r
 
 The current input is app-only. It is not a complete 2 MiB flash dump and cannot validate the bootloader, full boot, or OTA path. UF2 metadata/range validation and an exact-byte UF2 pre-OTA gate are not implemented; the roadmap currently authorizes no emulator-based OTA transfer. Never rename a UF2 to BIN or fill unknown regions with assumed data.
 
-## Public baseline
+## Project installation
 
-Build the upstream emulator and run its module tests with:
+Install the pinned and patched emulator and create the ignored local JSON configuration with:
+
+```bash
+scripts/emulator/setup.sh --app-image /absolute/external/path/to/app-container.rbl
+```
+
+Setup builds under `scripts/emulator/emulator-tmp/` and writes `scripts/emulator/config.json` with `app_image`, `emulator_path`, and the optional `expect_sha256` pin. The original app image stays outside the repository. Start and stop need no path arguments or exports:
+
+```bash
+scripts/emulator/start.sh
+scripts/emulator/stop.sh
+```
+
+Start reads the local configuration. See [Installation and configuration](emulator-setup.md#install-or-rebuild) for config keys, permissions, rebuilds, and evidence limits.
+
+## Public upstream baseline
+
+For comparison without the project configuration, build the unmodified upstream emulator and run its module tests with:
 
 ```sh
 git clone https://github.com/openshwprojects/BekenEmulator.git
@@ -21,7 +38,7 @@ make -j2 cli tests
 ./unittests
 ```
 
-These commands test the public baseline of the checkout being tested. They do not load or validate the Evolve ESPHome application. The experimental project-specific app-only loader and its private input are not published here.
+This manual sequence is not the project installation: it neither applies the project patch nor creates `scripts/emulator/config.json`. It tests only the public baseline of the checkout being tested and does not load or validate the Evolve ESPHome application. The project patch is published under `scripts/emulator/patches/`; the private input remains outside the repository.
 
 ## Evidence matrix
 
