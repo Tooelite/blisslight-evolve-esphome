@@ -1,6 +1,6 @@
 # Emulator-assisted firmware diagnosis
 
-[BekenEmulator](https://github.com/openshwprojects/BekenEmulator) executes BK7231N firmware without repeated hardware flashing. This guide applies to the **BlissLights Evolve SKY-EVOLVE-B-RCWB** with a **Tuya CBU / BK7231N** module. It helps isolate loader, startup and firmware behavior, but it does not replace validation on the physical projector.
+[BekenEmulator](https://github.com/openshwprojects/BekenEmulator) executes BK7231N firmware without repeated hardware flashing. This guide applies to the **BlissLights Evolve SKY-EVOLVE-B-RCWB** with a **Tuya CBU / BK7231N** module. It isolates loader, startup and firmware behavior; it does not replace validation on the physical projector.
 
 [Setup and lifecycle](emulator-setup.md) · [Roadmap](emulator-roadmap.md) · [Upstream baseline](#public-upstream-baseline)
 
@@ -9,14 +9,14 @@
 
 ## Choose the correct input
 
-Project-specific runs must execute the same application bytes as the private reference UF2 flashed to the Evolve. A local rebuild or another projector's image can answer a different question, but it is not the reference input.
+Project-specific runs must execute the same application bytes as the private reference UF2 flashed to the Evolve. Verify that relationship before interpreting a run. A local rebuild, another projector's image or a synthetic API implementation can answer a different question, but none is a substitute for the reference input.
 
 | Input | Permitted use |
 | --- | --- |
 | Complete encoded BK7231N app container, exactly `0x118F70` bytes | Current `start.sh` input. Internal format, application/header CRC and RBL data-hash checks must pass. |
 | Private reference UF2 | Byte-for-byte source of truth for the reference application. It is not renamed and executed as a BIN. |
 | Complete 2 MiB own-device image | Later, separately labeled boot-path diagnosis after lamp-function acceptance. The reconstructed image must retain that label. |
-| Local rebuild, another device's image, partial dump or assumed padding | Not a substitute for the verified reference and not valid evidence of reference behavior. |
+| Local rebuild, another device's image, synthetic API implementation, partial dump or assumed padding | Not a substitute for the verified reference and not valid evidence of reference behavior. |
 
 App-only execution cannot validate the bootloader, a complete boot or OTA. Exact UF2 metadata/range validation and execution are not implemented. The [pre-OTA gate](emulator-roadmap.md#pre-ota-emulator-gate) currently authorizes no OTA transfer. Never rename a UF2 to BIN or fill unknown regions with assumed data.
 
@@ -26,7 +26,7 @@ Keep firmware, credentials, readbacks, logs, captures, device identifiers and lo
 
 Setup builds a pinned upstream commit with the project app-only patch. The mandatory ignored `config.yaml` selects the image, emulator, arguments, environment and limits; a strict standard-library reader parses it without PyYAML. The optional SHA-256 pin checks image identity but does not replace the loader's internal checks.
 
-Start uses the configured image directly read-only and launches one process group under GNU `timeout` and Bubblewrap. The runtime holds one process-identity record, one log and a scratch directory. Stop terminates that process group and removes only the runtime, preserving the build and source images. The [setup guide](emulator-setup.md) gives the complete operating procedure.
+Start uses the configured image directly read-only and launches one process group under GNU `timeout` and Bubblewrap. The runtime holds one process-identity record, one log and a scratch directory. Stop validates the recorded process identity, terminates the process group and removes only the runtime, preserving the build and source images. No supervisor process is used. These are lifecycle properties, not lamp-function acceptance. The [setup guide](emulator-setup.md) gives the operating procedure and its limits.
 
 ## Verification status
 
@@ -35,12 +35,12 @@ The table separates observed behavior from the proof still missing. A successful
 | Area | Demonstrated | Not yet demonstrated |
 | --- | --- | --- |
 | Application input | The decrypted reference app matches an independent official ltchiptool decode byte-for-byte. Application/header CRCs and the RBL data hash pass. | Exact-byte UF2 execution, full-boot/OTA validation and a composite boot-path run. |
-| Own-device image | The reconstructed archive is verified offline and remains labeled as reconstructed. [Provenance and limits](bootloader-reconstruction.md). | Direct verified sector-0/full-range UART acquisition and physical restoration. |
-| CPU/startup | The LibreTiny 1.14.0 app executes real ARM instructions. Bounded runs completed without a fatal emulator error or reset-counter entry. | Long-duration RTOS/ESPHome stability, exact long-run instruction accounting and API behavior. |
-| Lifecycle | Nine focused tests cover config, direct start/stop, limits, cleanup and failure handling. | Approved input identity for diagnostic runs, `publish.sh`, real-client `status.sh` and network-resource cleanup. |
+| Own-device image | The reconstructed archive is verified offline and remains labeled as reconstructed. Private build/readback evidence is summarized in the [roadmap appendix](emulator-roadmap.md#own-device-full-dump). | Direct verified sector-0/full-range UART acquisition and physical restoration. |
+| CPU/startup | The LibreTiny 1.14.0 banner and real ARM instruction execution were observed. Bounded runs completed without a fatal emulator error or reset-counter entry. | Long-duration RTOS/ESPHome stability, exact long-run instruction accounting and API behavior. |
+| Lifecycle | Nine focused tests cover config, direct start/stop, limits, cleanup and failure handling. The runner uses no supervisor. | Approved input identity for diagnostic runs, `publish.sh`, real-client `status.sh` and network-resource cleanup. |
 | Wi-Fi/IP | A legacy diagnostic reached association and DHCP offer/ACK under the limited conditions below. | Reproduction through current scripts, a production timer correction, sustained network stability and API reachability. |
 | ESPHome API | No real client exchange has been established. | Encrypted device info, entities and state subscriptions through a real client. |
-| Fog/laser/motor | GPIO/PWM initialization was observed. | Command-driven before/after virtual GPIO/PWM measurements for every covered channel. |
+| Fog/laser/motor | GPIO/PWM initialization was observed. | Command-driven before/after virtual GPIO/PWM measurements for every channel marked `covered`; items marked `not virtualized` are documented limits, not failures ([acceptance scope](emulator-roadmap.md#lamp-function-acceptance)). |
 | Button | The physical cable/power/signal path is not modeled. | A test of the actual path. A GPIO14 simulation alone is insufficient. |
 | Bootloader/OTA/hardware | These areas are outside the app-only input. | Separate composite-image, exact-UF2 and physical-hardware validation. |
 
@@ -48,7 +48,7 @@ One hardware observation is relevant only to boot-path testing: startup was obse
 
 ### Instruction-cap measurements
 
-The earlier instruction-limited exits were normal upstream termination, not emulator crashes. The measurements also explain why `EMU_MAX_INSNS: "0"` is required for an open-ended diagnostic run while `wall_seconds` remains the outer bound.
+The default `EMU_MAX_INSNS: "0"` disables the upstream instruction cap for an open-ended diagnostic run; `wall_seconds` remains the outer bound. Earlier instruction-limited exits were normal upstream termination, not emulator crashes.
 
 | Check | Measured result | Conclusion |
 | --- | --- | --- |
@@ -84,13 +84,13 @@ This does not apply the project patch, create `scripts/emulator/config.yaml` or 
 - **Logging.** The supplied configuration disables ESPHome logging. Missing ESPHome log lines alone do not indicate a failure.
 - **Defects.** Distinguish an emulator limitation from a firmware defect.
 - **Firmware changes.** Do not change pins or pull-up/pull-down settings from emulator results alone. Emulator results alone do not approve firmware, YAML or GPIO changes.
-- **Acceptance.** A log line, live PID, boot banner, DHCP lease or GPIO initialization alone is not lamp-function acceptance.
+- **Acceptance.** A log line, live PID, boot banner, DHCP lease or GPIO initialization alone is not lamp-function acceptance. Apply the [covered/not-virtualized scope](emulator-roadmap.md#lamp-function-acceptance); separate hardware acceptance uses its own explicitly authorized criteria.
 
 ## Next diagnostic step
 
-Establish the required virtual Wi-Fi peer and host-only TCP port `6053`, then query a real `aioesphomeapi` client for device info, entities and state updates. Covered GPIO/PWM measurements follow.
+First establish the required virtual Wi-Fi peer in phase 1. Then use an explicitly approved host-only path to TCP port `6053` and query a real `aioesphomeapi` client for device info, entities and state updates. Covered GPIO/PWM measurements follow.
 
-LAN publication, manual Android connection, mDNS discovery, composite-boot and OTA checks are separate phases in the [roadmap](emulator-roadmap.md). No LAN or router action is authorized by this document.
+Host and LAN modes that share the host network namespace reduce isolation and require explicit approval. LAN publication, manual Android connection, mDNS discovery, composite-boot and OTA checks are separate phases in the [roadmap](emulator-roadmap.md). No LAN or router action is authorized by this document.
 
 ## Cable-button boundary
 
