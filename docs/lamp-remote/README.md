@@ -44,6 +44,12 @@ Zielgeraet: Debian-Desktop mit XFCE.
 | Portabilitaet | App laeuft aus jedem Arbeitsverzeichnis (Config-Pfad wird relativ zur App aufgeloest) |
 | Desktop-Starter/Icons | spaeter, bewusst noch nicht Teil des Konzepts |
 
+## Bedienung
+
+- Start/Stop ueber zwei kleine Shell-Skripte neben der App: `./start.sh` startet `app.py` im Hintergrund (PID in `lamp-remote.pid`), `./stop.sh` stoppt ueber die PID-Datei. Beide sind aus jedem Verzeichnis aufrufbar. Keine manuellen Befehle noetig; Desktop-Icon/Starter ist als spaeterer Schritt vorgesehen.
+- Kein Overengineering beim Start: startet die App nur, wenn `config.local.yaml` korrekt ist, sonst bricht sie mit klarer Fehlermeldung ab. Keine zusaetzlichen Filesystem- oder Umgebungschecks in den Skripten.
+- Webserver/Anzeige: Flask bindet nur `127.0.0.1` (Port aus Config), Browser oeffnet `http://127.0.0.1:<ui.port>`; kein Autostart des Browsers, kein Kiosk.
+
 ## Abgrenzung
 
 - Kein Ersatz fuer die Android-App (Bliss Lite) und fuer Home Assistant; reines Entwickler-/Diagnose-Werkzeug.
