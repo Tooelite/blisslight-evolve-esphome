@@ -1,37 +1,48 @@
 #!/bin/sh
 set -eu
 
+umask 077
+
 UPSTREAM_REPOSITORY=https://github.com/openshwprojects/BekenEmulator.git
 UPSTREAM_COMMIT=8b462686bb638d8a378c8f2f32b746cea8af7787
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
-REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/../.." && pwd -P)
+TMP_DIR="$SCRIPT_DIR/emulator-tmp"
+DIRECTORY="$TMP_DIR/BekenEmulator"
 PATCH="$SCRIPT_DIR/patches/bk7231n-app-only.patch"
-MODE=
-DIRECTORY=
 JOBS=${JOBS:-2}
 FORCE=0
+APP_IMAGE=
+STAGING=
+BUILD_DIR=$DIRECTORY
+
+cleanup_staging() {
+    status=$?
+    trap - EXIT
+    if [ "$status" -ne 0 ] && [ -n "$STAGING" ] && [ -d "$STAGING" ] && [ ! -L "$STAGING" ]; then
+        rm -rf -- "$STAGING"
+    fi
+    exit "$status"
+}
+trap cleanup_staging EXIT
 
 usage() {
     cat <<'EOF'
 Usage:
-  setup.sh --new-dir /absolute/external/new-directory [--jobs N] [--force]
-  setup.sh --existing-dir /absolute/patched-source [--jobs N] [--force]
+  setup.sh [--app-image /path/to/app-container.rbl] [--jobs N] [--force]
 
---new-dir clones the pinned upstream, applies the app-only patch and builds.
---existing-dir only builds an existing patched tree; it never changes source,
-cleans, stashes, resets or applies the patch. --force passes -B to make.
-Both modes register the binary privately so start.sh needs no export.
-Missing configuration is created automatically; repeated setup is idempotent.
+Builds in the fixed scripts/emulator/emulator-tmp directory. An absent
+BekenEmulator checkout is cloned into an owned staging directory, patched,
+built, and then moved into place; an existing checkout is rebuilt without
+changing its source. The local config.json is created or updated idempotently.
+--force passes -B to make.
 EOF
 }
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --new-dir|--existing-dir)
-            [ -z "$MODE" ] || { usage >&2; exit 2; }
-            MODE=$1
+        --app-image)
             [ "$#" -ge 2 ] || { usage >&2; exit 2; }
-            DIRECTORY=$2
+            APP_IMAGE=$2
             shift 2
             ;;
         --jobs)
@@ -54,46 +65,62 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-if [ -z "$MODE" ] || [ -z "$DIRECTORY" ]; then
-    usage >&2
-    exit 2
-fi
-case "$DIRECTORY" in
-    /*) ;;
-    *) printf 'error: directory must be absolute\n' >&2; exit 2 ;;
-esac
 case "$JOBS" in
     ''|*[!0-9]*|0) printf 'error: jobs must be a positive integer\n' >&2; exit 2 ;;
 esac
-case "$REPO_ROOT" in
-    /) printf 'error: could not determine repository root\n' >&2; exit 2 ;;
-esac
-case "$DIRECTORY" in
-    "$REPO_ROOT"|"$REPO_ROOT"/*)
-        printf 'error: emulator source and build directory must stay outside the repository\n' >&2
-        exit 2
-        ;;
-esac
+command -v flock >/dev/null 2>&1 || { printf 'error: flock is required\n' >&2; exit 1; }
 
-if [ "$MODE" = --new-dir ]; then
-    [ ! -e "$DIRECTORY" ] || { printf 'error: new directory already exists\n' >&2; exit 1; }
-    git clone --no-checkout "$UPSTREAM_REPOSITORY" "$DIRECTORY"
-    git -C "$DIRECTORY" checkout --detach "$UPSTREAM_COMMIT"
-    git -C "$DIRECTORY" apply --check "$PATCH"
-    git -C "$DIRECTORY" apply "$PATCH"
-else
-    [ -d "$DIRECTORY" ] || { printf 'error: existing source directory not found\n' >&2; exit 1; }
+# The Python lifecycle takes the same advisory lock on this inode. Setup,
+# start, and stop cannot overlap; setup also refuses every existing runtime.
+exec 9<"$SCRIPT_DIR/emulator_lamp.py"
+flock -x 9
+python3 "$SCRIPT_DIR/emulator_lamp.py" _check-idle
+
+if [ -L "$TMP_DIR" ]; then
+    printf 'error: emulator-tmp must not be a symlink\n' >&2
+    exit 1
+fi
+mkdir -p "$TMP_DIR"
+chmod 700 "$TMP_DIR"
+
+if [ -e "$DIRECTORY" ] || [ -L "$DIRECTORY" ]; then
+    if [ -L "$DIRECTORY" ] || [ ! -d "$DIRECTORY" ]; then
+        printf 'error: existing emulator checkout is invalid\n' >&2
+        exit 1
+    fi
     [ -f "$DIRECTORY/src/beken/beken_app_only.cpp" ] || {
         printf 'error: existing tree does not contain the app-only loader\n' >&2
         exit 1
     }
+else
+    STAGING=$(mktemp -d "$TMP_DIR/.BekenEmulator.new.XXXXXX")
+    BUILD_DIR=$STAGING
+    git clone --no-checkout "$UPSTREAM_REPOSITORY" "$STAGING"
+    git -C "$STAGING" checkout --detach "$UPSTREAM_COMMIT"
+    git -C "$STAGING" apply --check "$PATCH"
+    git -C "$STAGING" apply "$PATCH"
 fi
 
 MAKE_FLAGS=
 [ "$FORCE" -eq 0 ] || MAKE_FLAGS=-B
 # MAKE_FLAGS is intentionally a single optional word: either empty or -B.
 # shellcheck disable=SC2086
-make -C "$DIRECTORY" $MAKE_FLAGS -j"$JOBS" cli tests
-"$DIRECTORY/bekensim" --help 2>&1 | grep -q -- '--app-only'
-python3 "$SCRIPT_DIR/emulator_lamp.py" _register --emulator "$DIRECTORY/bekensim"
-printf 'Emulator setup, build, and private user registration completed.\n'
+make -C "$BUILD_DIR" $MAKE_FLAGS -j"$JOBS" cli tests
+"$BUILD_DIR/bekensim" --help 2>&1 | grep -q -- '--app-only'
+
+if [ -n "$STAGING" ]; then
+    if [ -e "$DIRECTORY" ] || [ -L "$DIRECTORY" ]; then
+        printf 'error: emulator checkout appeared during setup; refusing to replace it\n' >&2
+        exit 1
+    fi
+    mv -T -- "$STAGING" "$DIRECTORY"
+    STAGING=
+fi
+
+if [ -n "$APP_IMAGE" ]; then
+    python3 "$SCRIPT_DIR/emulator_lamp.py" _register --emulator "$DIRECTORY/bekensim" --app-image "$APP_IMAGE"
+else
+    python3 "$SCRIPT_DIR/emulator_lamp.py" _register --emulator "$DIRECTORY/bekensim"
+fi
+trap - EXIT
+printf 'Emulator setup, build, and local configuration completed.\n'

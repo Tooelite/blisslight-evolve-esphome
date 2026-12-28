@@ -1,0 +1,5 @@
+{
+  "app_image": "/absolute/external/path/to/app-container.rbl",
+  "emulator_path": "emulator-tmp/BekenEmulator/bekensim",
+  "expect_sha256": null
+}

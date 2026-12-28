@@ -2,31 +2,45 @@
 
 ## Goal
 
-The emulator shall operate as a **script-controlled virtual BlissLights Evolve lamp**. It shall execute the **unchanged application bytes from the verified private reference UF2**, expose the real ESPHome API, and provide measurable virtual GPIO/PWM states for fog, laser, and motor control. A local rebuild, synthetic API server, boot banner, DHCP lease, or live PID does not satisfy this goal.
+The emulator shall operate as a **script-controlled virtual BlissLights Evolve lamp**. It shall execute the **unchanged application bytes from the verified private reference**, expose the real ESPHome API, and provide measurable virtual GPIO/PWM states for fog, laser, and motor control. A local rebuild, synthetic API server, boot banner, DHCP lease, or live PID does not satisfy this goal.
+
+## Current implementation status
+
+Established now: the pinned app-only build, local JSON configuration, fixed `scripts/emulator/emulator-tmp/` build tree, argument-free start/stop, optional external SHA-256 pin, external private runtime, strict loader checks, LibreTiny banner smoke, and verified cleanup. Nineteen public lifecycle tests cover configuration, sandbox tamper resistance, fail-closed state handling, concurrency, active-run setup refusal, and rollback. These are script-lifecycle and app-only smoke results only.
+
+Not established: real ESPHome `publish`/client `status`, device info/entities/states, command-driven fog/laser/motor measurements, button behavior, bootloader/OTA, an exact-byte UF2 pre-OTA gate, radio performance, sustained stability, and physical hardware acceptance. The acceptance criteria below remain open.
 
 ## Lamp service interface
 
 The helper shall expose:
 
+Established script interface:
+
 ```bash
-emulator-lamp start --input <approved-private-reference-input> --runtime <private-runtime>
-emulator-lamp publish --mode loopback
-emulator-lamp status
-emulator-lamp stop
+scripts/emulator/setup.sh --app-image <approved-private-app-container>
+scripts/emulator/start.sh
+scripts/emulator/stop.sh
 ```
 
-The reference input shall resolve byte-for-byte to the application in the verified private Evolve UF2. A UF2 shall not be renamed to BIN, replaced by a rebuild, or completed with assumed flash contents.
+Planned lamp-service commands, not yet implemented:
+
+```bash
+emulator-lamp publish --mode loopback
+emulator-lamp status
+```
+
+The reference input shall resolve byte-for-byte to the application in the verified private Evolve UF2. The current start input is the complete encoded BK7231N app container, not a renamed UF2 or partial dump. A UF2 shall not be renamed to BIN, replaced by a rebuild, or completed with assumed flash contents. App image and emulator path come from the ignored local `scripts/emulator/config.json`; no path exports or start/stop path arguments are used.
 
 | Command | Required behavior | Acceptance evidence |
 | --- | --- | --- |
-| `start` | Verify the reference input; create a private runtime; start a bounded emulator and isolated network; record PID/log and cleanup traps. | Reference identity and limits are recorded in the private runtime, and the emulator starts within those limits. |
+| `start` | Validate the configured app container and its mandatory internal format/CRC/RBL checks; apply an external SHA-256 pin only when configured; create an external private runtime; start a bounded emulator and isolated network; record PID/log and cleanup state. | Input checks and limits are recorded in the external private runtime, and the emulator starts within those limits. An unpinned diagnostic start is explicitly marked and does not prove approved input identity. |
 | `publish` | Publish API TCP port `6053` only through an explicitly approved path. The loopback test mode is `127.0.0.1:16053` to emulated `6053`, with client and emulator in the same `bwrap --unshare-net` namespace. | A real client connects through the published address. |
 | `status` | Query a real `aioesphomeapi` client; a PID or open socket alone is insufficient. | `connect()` and `device_info_and_list_entities()` return device info and a non-empty entity list. |
 | `stop` | Terminate the recorded process and remove forwarding, publication, and temporary runtime resources; clean up on errors/signals and be idempotent. | Process, API port/forwarder, any mDNS advertisement, and temporary runtime resources are verifiably gone. |
 
 TCP reachability and mDNS discovery are separate checks. mDNS support in BekenEmulator is unproven; a host-side responder, LAN publication, `--net-out`, cloud access, or FRITZ!Box access requires separate explicit network approval.
 
-Lifecycle acceptance requires `start → publish → status` to expose device info and entities through a real client, followed by `stop` with verified removal of the process, API port/forwarder, publication, and temporary runtime resources.
+Lifecycle acceptance requires `start → publish → status` to expose device info and entities through a real client, followed by `stop` with verified removal of the process, API port/forwarder, publication, and temporary runtime resources. The current app-only start/stop smoke does not satisfy this lifecycle acceptance because `publish` and real-client `status` remain unimplemented.
 
 ## Lamp-function acceptance
 
@@ -112,12 +126,12 @@ External findings about the USB-C cable button, collected on 2026-12-27. They in
 - A simulated press remains a firmware-level model of an evidenced input line. It does not establish the physical power/signal path of the project's own cable, so the lamp-function exclusion of the cable button is unchanged.
 - The repository YAML matched the reference from the start: the initial commit of 2026-11-16 already configured `INPUT_PULLDOWN_16` with `inverted: false`. On 2026-12-27 the pin mode was changed to `INPUT_PULLUP`/`inverted: true` without a documented reason and reverted the same evening after the external evidence was identified. The wrong pin mode never ran on the projector (see Deployment status). The pin mode remains unvalidated on the project's own device; the companion app's cable-button event log is uninformative while the cause of the non-functional button is unresolved. Future template changes follow the YAML comparison acceptance order.
 
-**Deployment status.** The git history of the configuration shows: the initial commit of 2026-11-16 already contained the reference pin mode (`INPUT_PULLDOWN_16`, `inverted: false`). An undocumented edit on 2026-12-27 changed it to `INPUT_PULLUP`/`inverted: true`; it was reverted the same evening. The wrong pin mode never ran on the projector: the installed application was built on 2026-11-16 and predates the wrong edit, and no successful transfer of an image containing it is known (the OTA attempt of 2026-12-27 soft-bricked the lamp; the content of that image is unknown). The wrong repository configuration is therefore excluded as the cause of the non-functional cable button on the lamp. If the private build records confirm that the reference UF2 was built from the initial configuration, the installed application already contains the reference pin mode, and the non-functional button on this device is not explained by the external evidence. The open causes are: the build input of the reference UF2 (private build records), the content of the UART recovery image of 2026-12-27 (undocumented; see Open questions below), the physical signal path (cable button, USB-C receptacle, trace to the module pin), or a hardware variant difference. The lamp-function acceptance entity list will show whether the reference image contains a button entity at all. No image transfer is required for the pin mode itself. Any future image transfer passes the [pre-OTA emulator gate](#pre-ota-emulator-gate); see the [OTA update guide](ota.md).
+**Deployment status.** The git history of the configuration shows: the initial commit of 2026-11-16 already contained the reference pin mode (`INPUT_PULLDOWN_16`, `inverted: false`). An undocumented edit on 2026-12-27 changed it to `INPUT_PULLUP`/`inverted: true`; it was reverted the same evening. The wrong pin mode never ran on the projector: the installed application was built on 2026-11-16 and predates the wrong edit, and no successful transfer of an image containing it is known (the OTA attempt of 2026-12-27 soft-bricked the lamp; the content of that image is unknown). The wrong repository configuration is therefore excluded as the cause of the non-functional cable button on the lamp. If the private build records confirm that the reference UF2 was built from the initial configuration, the installed application already contains the reference pin mode, and the non-functional button on this device is not explained by the external evidence. The open causes are: the build input of the reference UF2 (private build records), the content of the UART recovery image of 2026-12-27 (undocumented; see Open questions below), the physical signal path (cable button, USB-C receptacle, trace to the module pin), or a hardware variant difference. The lamp-function acceptance entity list will show whether the reference image contains a button entity at all. No image transfer is required for the pin mode itself. Any future image transfer must pass the [pre-OTA emulator gate](#pre-ota-emulator-gate) once implemented; currently this roadmap gives no emulator-based transfer approval. See the [OTA update guide](ota.md).
 
 **Open questions (resume point).** Recorded at the end of the 2026-12-27 session, after the deployment-history correction. The repository configuration is excluded as a cause of the non-functional cable button. The remaining open questions, in resolution order:
 
 1. **Reference UF2 build input.** Which YAML was the build input of the reference UF2 of 2026-11-16? The initial commit already contained the reference pin mode, but whether it was also the build input is documented only in the private build records. Independently of that, the lamp-function acceptance entity list will show whether the reference image contains a button entity at all.
-2. **Contents of the 2026-12-27 images.** The failed OTA image (never ran; soft-brick cause undetermined) and the UART recovery image are both undocumented. If the recovery image was built in the window between the wrong edit and its revert on 2026-12-27, `INPUT_PULLUP`/`inverted: true` could be active on the lamp despite the corrected repository. The dead-button symptom does not clearly match this hypothesis (an inverted configuration would more likely report a permanently pressed signal), so it remains one hypothesis among several. Both images can be examined without hardware risk: the failed OTA image against the corrupt-image suspicion via the minimum pre-OTA gate (metadata, hash, bounded isolated run), the recovery image the same way if it is still available. A complete dump of the running lamp (see [Own-device full dump](#own-device-full-dump)) answers this question directly: the app partition shows which application the recovery actually installed, and the OTA/download partition may still contain the failed OTA image.
+2. **Contents of the 2026-12-27 images.** The failed OTA image (never ran; soft-brick cause undetermined) and the UART recovery image are both undocumented. If the recovery image was built in the window between the wrong edit and its revert on 2026-12-27, `INPUT_PULLUP`/`inverted: true` could be active on the lamp despite the corrected repository. The dead-button symptom does not clearly match this hypothesis (an inverted configuration would more likely report a permanently pressed signal), so it remains one hypothesis among several. A future exact-byte pre-OTA gate could examine the failed OTA image against the corrupt-image suspicion and the recovery image if it is still available; that gate is not implemented, so no such emulator-based examination or OTA approval is currently available. A complete dump of the running lamp (see [Own-device full dump](#own-device-full-dump)) answers this question directly: the app partition shows which application the recovery actually installed, and the OTA/download partition may still contain the failed OTA image.
 3. **Physical signal path or hardware variant.** Cable button, USB-C receptacle, and the trace to the module pin (P14) are unvalidated on this device; the GPIO14 evidence comes from the Elektroda reference device. If questions 1 and 2 confirm the reference pin mode in the installed application, the cause lies in the physical signal path or a hardware variant difference.
 
 **Cable-button LED.** The cable-button assembly contains an LED that the stock firmware drove and that stopped working after third-party flashing (thread report). GPIO15 (`P15`, module pin 21) is an unverified candidate for its drive line; the [Tuya CBU datasheet](https://developer.tuya.com/en/docs/iot/cbu-module-datasheet?id=Ka07pykl5dk4u) documents P15 only as a common GPIO reusable as SPI_CS. An emulator run of the stock application (see [Composite-image boot-path diagnosis](#composite-image-boot-path-diagnosis) or the own-device dump) may observe which GPIOs the stock firmware configures.
@@ -132,10 +146,12 @@ External findings about the USB-C cable button, collected on 2026-12-27. They in
 
 | Stage | Required behavior | Acceptance evidence |
 | --- | --- | --- |
-| Minimum gate (available now) | Validate the UF2 metadata and flash address ranges for BK7231N, record the file hash, then execute the UF2 application in a bounded, isolated emulator run. | No fatal emulator error and no reset loop or reset-counter entry; hash and run limits recorded in the private runtime. |
-| Full gate (after lamp-function acceptance) | Additionally publish the API over the approved loopback path and query it with a real `aioesphomeapi` client. | `connect()` and `device_info_and_list_entities()` return device info and a non-empty entity list for the exact image. |
+| Exact-byte UF2 minimum gate (**not implemented**) | Validate the UF2 metadata and flash address ranges for BK7231N, record the file hash, then execute the exact UF2 bytes intended for transfer in a bounded, isolated emulator run. | No fatal emulator error and no reset loop or reset-counter entry; hash and run limits recorded in the private runtime. |
+| Exact-byte UF2 full gate (**not implemented**; after lamp-function acceptance) | Additionally publish the API over the approved loopback path and query it with a real `aioesphomeapi` client. | `connect()` and `device_info_and_list_entities()` return device info and a non-empty entity list for the exact image. |
 
-An OTA transfer is performed only for an image that passed the highest available gate stage. A failed gate is a finding about the image, not a firmware defect claim; diagnose it separately. The gate does not replace the image checks in the OTA guide and does not establish radio behavior.
+**No OTA transfer is currently authorized by this emulator roadmap.** The current scripts accept only one fixed-size encoded app container and explicitly reject UF2; they do not validate UF2 metadata or flash ranges and do not execute the exact UF2 bytes. A verified UF2-to-app-container conversion may support a separately labeled app-only diagnosis only when its byte relationship is proven, but it must not be represented as exact UF2 execution or used as OTA approval.
+
+Once the required gate exists, an OTA transfer is performed only for an image that passed it. A failed gate is a finding about the image, not a firmware defect claim; diagnose it separately. The gate does not replace the image checks in the OTA guide and does not establish radio behavior.
 
 ## YAML comparison acceptance
 

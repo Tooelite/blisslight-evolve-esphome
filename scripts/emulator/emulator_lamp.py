@@ -6,11 +6,14 @@ bootloader, OTA, radio, or physical hardware acceptance.
 """
 
 import argparse
+from contextlib import contextmanager
+import fcntl
 import hashlib
 import hmac
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import stat
 import subprocess
@@ -18,28 +21,49 @@ import sys
 import time
 
 CONTAINER_SIZE = 0x118F70
-REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+SCRIPT_PATH = Path(__file__).resolve()
+SCRIPT_DIR = SCRIPT_PATH.parent
+REPO_ROOT = SCRIPT_DIR.parent.parent
+CONFIG_PATH = SCRIPT_DIR / "config.json"
+STATE_ROOT = Path.home() / ".local" / "state" / "blisslight-evolve-esphome"
+RUNTIME_ID = hashlib.sha256(str(SCRIPT_DIR).encode("utf-8")).hexdigest()[:16]
+DEFAULT_RUNTIME = STATE_ROOT / ("emulator-" + RUNTIME_ID)
 READY_MARKERS = (
     "BK7231N app-only container:",
     "Validated application and RBL-header CRC:",
 )
 RUNTIME_FILES = {
+    "input.rbl",
     "launch.json",
     "supervisor.json",
     "state.json",
     "emulator.log",
+    "scratch",
     ".launch.json.tmp",
     ".supervisor.json.tmp",
     ".state.json.tmp",
 }
+RUNTIME_UNLINK_ORDER = (
+    ".launch.json.tmp",
+    ".supervisor.json.tmp",
+    ".state.json.tmp",
+    "input.rbl",
+    "emulator.log",
+    "launch.json",
+    "state.json",
+    "supervisor.json",
+)
 
 
 class LampError(Exception):
     pass
 
 
-def absolute_path(value):
-    return Path(os.path.abspath(os.path.expanduser(str(value))))
+def absolute_path(value, base=None):
+    path = Path(os.path.expanduser(str(value)))
+    if not path.is_absolute():
+        path = (base or Path.cwd()) / path
+    return Path(os.path.abspath(path))
 
 
 def inside(path, directory):
@@ -48,33 +72,75 @@ def inside(path, directory):
 
 def validate_runtime_path(value):
     path = absolute_path(value)
-    if path.exists():
+    expected = absolute_path(DEFAULT_RUNTIME)
+    if path != expected and path != expected.resolve(strict=False):
+        raise LampError("runtime path is fixed for this checkout")
+    if os.path.lexists(STATE_ROOT):
+        if STATE_ROOT.is_symlink() or not STATE_ROOT.is_dir():
+            raise LampError("emulator state root must be a real directory, not a symlink")
+        info = STATE_ROOT.stat()
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise LampError("emulator state root must be owned by the user with mode 700")
+    state_root = STATE_ROOT.resolve(strict=False)
+    if os.path.lexists(path):
         if path.is_symlink() or not path.is_dir():
             raise LampError("runtime must be a real directory, not a symlink")
         path = path.resolve(strict=True)
     else:
-        parent = path.parent.resolve(strict=True)
-        path = parent / path.name
-    if inside(path, REPO_ROOT) or path in (Path("/"), Path.home()):
-        raise LampError("runtime must be an external private directory")
+        path = state_root / path.name
+    if path.parent != state_root or inside(path, REPO_ROOT) or path in (Path("/"), Path.home()):
+        raise LampError("runtime must be the fixed external private directory")
     return path
 
 
-def prepare_runtime(value):
-    path = validate_runtime_path(value)
-    if path.exists():
-        info = path.stat()
-        if stat.S_IMODE(info.st_mode) != 0o700 or info.st_uid != os.geteuid():
-            raise LampError("existing runtime must be owned by the user with mode 700")
-        if any(path.iterdir()):
-            raise LampError("runtime is not empty; run stop first or choose a new runtime")
-    else:
-        path.mkdir(mode=0o700, parents=True, exist_ok=False)
+@contextmanager
+def lifecycle_lock():
+    descriptor = os.open(SCRIPT_PATH, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        os.close(descriptor)
+
+
+def prepare_state_root():
+    if not os.path.lexists(STATE_ROOT):
+        try:
+            STATE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=False)
+        except FileExistsError:
+            pass
+    validate_runtime_path(DEFAULT_RUNTIME)
+
+
+def check_setup_idle():
+    if os.path.lexists(DEFAULT_RUNTIME):
+        raise LampError("emulator runtime exists; run scripts/emulator/stop.sh before setup.sh")
+    if os.path.lexists(STATE_ROOT):
+        validate_runtime_path(DEFAULT_RUNTIME)
+
+
+def prepare_runtime():
+    prepare_state_root()
+    path = validate_runtime_path(DEFAULT_RUNTIME)
+    if os.path.lexists(path):
+        raise LampError("runtime already exists; run stop first")
+    try:
+        path.mkdir(mode=0o700, exist_ok=False)
+    except FileExistsError as error:
+        raise LampError("runtime already exists; run stop first") from error
+    try:
+        (path / "scratch").mkdir(mode=0o700, exist_ok=False)
+    except Exception:
+        path.rmdir()
+        raise
     return path
 
 
 def prepare_input(value):
-    path = absolute_path(value).resolve(strict=True)
+    if not isinstance(value, str) or not value.strip():
+        raise LampError("app_image is missing; run setup.sh --app-image or edit config.json")
+    path = absolute_path(value, SCRIPT_DIR).resolve(strict=True)
     info = path.stat()
     if inside(path, REPO_ROOT):
         raise LampError("input must stay outside the repository")
@@ -87,64 +153,59 @@ def prepare_input(value):
     return path
 
 
-def config_directory():
-    root = absolute_path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-    return root / "blisslight-evolve-esphome"
-
-
-def prepare_config_directory(create=False):
-    path = config_directory()
-    if path.exists():
-        if path.is_symlink() or not path.is_dir():
-            raise LampError("emulator config directory must not be a symlink")
-        info = path.stat()
-        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
-            raise LampError("emulator config directory must be owned by the user with mode 700")
-    elif create:
-        path.mkdir(mode=0o700, parents=True, exist_ok=False)
-    return path
-
-
 def read_emulator_config():
-    directory = config_directory()
-    if not directory.exists():
+    if not os.path.lexists(CONFIG_PATH):
         return {}
-    prepare_config_directory()
-    path = directory / "emulator.json"
-    if not path.exists():
-        return {}
-    info = path.lstat()
-    if (path.is_symlink() or not stat.S_ISREG(info.st_mode) or
+    info = CONFIG_PATH.lstat()
+    if (CONFIG_PATH.is_symlink() or not stat.S_ISREG(info.st_mode) or
             info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077):
-        raise LampError("emulator config must be a private regular file owned by the user")
-    return read_json(path)
+        raise LampError(
+            "config.json must be a private regular file owned by the user; "
+            "run chmod 600 scripts/emulator/config.json or rerun setup.sh"
+        )
+    return read_json(CONFIG_PATH)
+
+
+def write_emulator_config(config):
+    write_json(CONFIG_PATH, config)
+    CONFIG_PATH.chmod(0o600)
 
 
 def validate_emulator(value):
-    path = absolute_path(value).resolve(strict=True)
+    if not isinstance(value, str) or not value.strip():
+        raise LampError("emulator_path is missing; run setup.sh first")
+    path = absolute_path(value, SCRIPT_DIR).resolve(strict=True)
     if not path.is_file() or not os.access(path, os.X_OK):
         raise LampError("emulator must be an executable file")
     return path
 
 
-def prepare_emulator(value):
-    candidate = value or os.environ.get("BEKENEMULATOR_BIN")
+def prepare_emulator(value=None):
+    candidate = value or read_emulator_config().get("emulator_path")
     if not candidate:
-        candidate = read_emulator_config().get("emulator")
-    if not candidate:
-        raise LampError("no emulator registered; run setup.sh first or pass --emulator")
+        raise LampError("emulator_path is missing; run setup.sh first")
     return validate_emulator(candidate)
 
 
-def register_emulator(value):
+def register_emulator(value, app_image=None):
     emulator = validate_emulator(value)
-    directory = prepare_config_directory(create=True)
+    if os.path.lexists(CONFIG_PATH):
+        info = CONFIG_PATH.lstat()
+        if CONFIG_PATH.is_symlink() or not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+            raise LampError("config.json must be a regular file owned by the user")
+        CONFIG_PATH.chmod(0o600)
     config = read_emulator_config()
-    config["emulator"] = str(emulator)
-    path = directory / "emulator.json"
-    write_json(path, config)
-    path.chmod(0o600)
-    print("Emulator registered; start.sh needs no environment export.")
+    try:
+        emulator_setting = str(emulator.relative_to(SCRIPT_DIR))
+    except ValueError:
+        emulator_setting = str(emulator)
+    config["emulator_path"] = emulator_setting
+    if app_image is not None:
+        config["app_image"] = str(prepare_input(app_image))
+    config.setdefault("app_image", None)
+    config.setdefault("expect_sha256", None)
+    write_emulator_config(config)
+    print("Emulator and local configuration are ready.")
 
 
 def sha256_file(path):
@@ -158,7 +219,11 @@ def sha256_file(path):
 def write_json(path, value):
     temporary = path.with_name("." + path.name + ".tmp")
     data = (json.dumps(value, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    descriptor = os.open(
+        temporary,
+        os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
+        0o600,
+    )
     try:
         with os.fdopen(descriptor, "wb") as handle:
             handle.write(data)
@@ -181,10 +246,6 @@ def read_json(path):
     return value
 
 
-def optional_json(path):
-    return read_json(path) if path.exists() else None
-
-
 def proc_details(pid):
     try:
         text = Path("/proc/{}/stat".format(pid)).read_text(encoding="utf-8")
@@ -201,11 +262,17 @@ def process_record(pid):
     return {"pid": int(pid), "start_ticks": details["start_ticks"]}
 
 
+def valid_process_record(record):
+    return (isinstance(record, dict) and type(record.get("pid")) is int and
+            type(record.get("start_ticks")) is int and record["pid"] > 1 and
+            record["start_ticks"] >= 0)
+
+
 def identity_matches(record):
-    if not isinstance(record, dict) or not isinstance(record.get("pid"), int):
+    if not valid_process_record(record):
         return False
     details = proc_details(record["pid"])
-    return bool(details and details["start_ticks"] == record.get("start_ticks"))
+    return bool(details and details["start_ticks"] == record["start_ticks"])
 
 
 def process_alive(record):
@@ -220,26 +287,34 @@ def process_alive(record):
         return False
 
 
-def group_exists(pgid):
+def group_has_live_members(pgid):
     try:
-        os.killpg(pgid, 0)
+        entries = list(Path("/proc").iterdir())
+    except OSError:
         return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            text = (entry / "stat").read_text(encoding="utf-8")
+            fields = text.rsplit(") ", 1)[1].split()
+            if int(fields[2]) == pgid and fields[0] != "Z":
+                return True
+        except (OSError, IndexError, ValueError):
+            continue
+    return False
 
 
 def signal_group(record, signal_number):
-    if not record:
-        return
-    pgid = record.get("pid")
-    if not isinstance(pgid, int) or pgid <= 1:
-        raise LampError("invalid recorded process group")
+    if not valid_process_record(record):
+        raise LampError("invalid recorded process state")
+    pgid = record["pid"]
     details = proc_details(pgid)
-    if details and details["start_ticks"] != record.get("start_ticks"):
+    if details and details["start_ticks"] != record["start_ticks"]:
         raise LampError("recorded process identity changed; refusing to signal it")
-    if not details and not group_exists(pgid):
+    if not details:
+        if group_has_live_members(pgid):
+            raise LampError("process leader is missing; refusing to signal a possibly reused group")
         return
     try:
         os.killpg(pgid, signal_number)
@@ -249,9 +324,9 @@ def signal_group(record, signal_number):
 
 def all_stopped(records):
     for record in records:
-        if not record:
-            continue
-        if process_alive(record) or group_exists(record["pid"]):
+        if not valid_process_record(record):
+            raise LampError("invalid recorded process state")
+        if process_alive(record) or group_has_live_members(record["pid"]):
             return False
     return True
 
@@ -266,34 +341,40 @@ def wait_stopped(records, timeout):
 
 
 def cleanup_runtime(runtime):
-    if not runtime.exists():
+    if not os.path.lexists(runtime):
         return
+    if runtime.is_symlink() or not runtime.is_dir():
+        raise LampError("runtime must be a real directory; leaving it unchanged")
     unknown = [entry for entry in runtime.iterdir() if entry.name not in RUNTIME_FILES]
     if unknown:
         raise LampError("runtime contains unrecognised files; leaving it unchanged")
-    for name in RUNTIME_FILES:
+    scratch = runtime / "scratch"
+    if os.path.lexists(scratch):
+        if scratch.is_symlink() or not scratch.is_dir():
+            raise LampError("runtime scratch must be a real directory; leaving runtime unchanged")
+        shutil.rmtree(scratch)
+    for name in RUNTIME_UNLINK_ORDER:
         try:
             (runtime / name).unlink()
         except FileNotFoundError:
             pass
     runtime.rmdir()
+    try:
+        STATE_ROOT.rmdir()
+    except OSError:
+        pass
 
 
-def stop_runtime(value):
-    runtime = validate_runtime_path(value)
-    if not runtime.exists():
-        print("Emulator is not running; no runtime present.")
-        return
-
-    supervisor = optional_json(runtime / "supervisor.json")
-    state = optional_json(runtime / "state.json")
-    child = state.get("child") if state else None
-    records = [record for record in (supervisor, child) if record]
+def validate_process_records(records):
     for record in records:
-        details = proc_details(record.get("pid", -1))
-        if details and details["start_ticks"] != record.get("start_ticks"):
+        if not valid_process_record(record):
+            raise LampError("incomplete or invalid recorded process state; runtime left unchanged")
+        details = proc_details(record["pid"])
+        if details and details["start_ticks"] != record["start_ticks"]:
             raise LampError("recorded process identity changed; runtime left unchanged")
 
+
+def terminate_records(records):
     for signal_number, grace in ((signal.SIGINT, 8), (signal.SIGTERM, 3), (signal.SIGKILL, 2)):
         for record in records:
             signal_group(record, signal_number)
@@ -302,34 +383,91 @@ def stop_runtime(value):
     if not all_stopped(records):
         raise LampError("emulator processes did not stop; runtime left unchanged")
 
+
+def stop_runtime_locked():
+    if not os.path.lexists(DEFAULT_RUNTIME):
+        if os.path.lexists(STATE_ROOT):
+            validate_runtime_path(DEFAULT_RUNTIME)
+        print("Emulator is not running; no runtime present.")
+        return
+    runtime = validate_runtime_path(DEFAULT_RUNTIME)
+    info = runtime.stat()
+    if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise LampError("runtime must be owned by the user with mode 700")
+    supervisor = read_json(runtime / "supervisor.json")
+    state = read_json(runtime / "state.json")
+    records = [supervisor, state.get("child")]
+    validate_process_records(records)
+    terminate_records(records)
     cleanup_runtime(runtime)
     print("Emulator stopped; private runtime removed.")
 
 
-def start_runtime(args):
-    runtime = prepare_runtime(args.runtime)
+def stop_runtime():
+    with lifecycle_lock():
+        return stop_runtime_locked()
+
+
+def cleanup_failed_start(runtime, process, supervisor_record):
+    if process is None:
+        cleanup_runtime(runtime)
+        return
+    if supervisor_record is None:
+        supervisor_record = process_record(process.pid)
+    state = read_json(runtime / "state.json")
+    child = state.get("child")
+    if child is None:
+        raise LampError("incomplete child process state; runtime left unchanged")
+    records = [supervisor_record, child]
+    validate_process_records(records)
+    terminate_records(records)
+    cleanup_runtime(runtime)
+
+
+def start_runtime_locked(args):
+    runtime = None
+    process = None
+    supervisor_record = None
     try:
-        source = prepare_input(args.input)
-        emulator = prepare_emulator(args.emulator)
-        expected = args.expect_sha256.lower()
-        if len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected):
-            raise LampError("--expect-sha256 must contain exactly 64 hexadecimal characters")
+        config = read_emulator_config()
+        source = prepare_input(config.get("app_image"))
+        emulator = prepare_emulator(config.get("emulator_path"))
+        expected_value = (args.expect_sha256 if args.expect_sha256 is not None
+                          else config.get("expect_sha256"))
+        if expected_value is not None and not isinstance(expected_value, str):
+            raise LampError("expect_sha256 must be a string or null")
+        expected = expected_value.lower() if expected_value is not None else None
+        if expected is not None and (
+                len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected)):
+            raise LampError("expect_sha256 must contain exactly 64 hexadecimal characters")
+        pinned = expected is not None
         actual = sha256_file(source)
-        if not hmac.compare_digest(actual, expected):
+        if pinned and not hmac.compare_digest(actual, expected):
             raise LampError("input SHA-256 does not match the approved identity")
         bwrap = "/usr/bin/bwrap"
         if not Path(bwrap).is_file() or not os.access(bwrap, os.X_OK):
             raise LampError("bwrap is required at /usr/bin/bwrap")
+        runtime = prepare_runtime()
+        runtime_input = runtime / "input.rbl"
+        with source.open("rb") as source_handle, runtime_input.open("xb") as runtime_handle:
+            shutil.copyfileobj(source_handle, runtime_handle)
+        runtime_input.chmod(0o600)
+        if sha256_file(runtime_input) != actual:
+            raise LampError("runtime input copy failed identity verification")
+        if not pinned:
+            print("warning: input identity is unpinned; SHA-256 is recorded for traceability only", file=sys.stderr)
 
         launch = {
             "version": 1,
-            "input": str(source),
+            "input": str(runtime_input),
             "input_sha256": actual,
+            "input_sha256_pinned": pinned,
             "input_size": CONTAINER_SIZE,
             "emulator": str(emulator),
             "emulator_sha256": sha256_file(emulator),
             "bwrap": bwrap,
             "runtime": str(runtime),
+            "scratch": str(runtime / "scratch"),
             "max_insns": args.max_insns,
             "wall_seconds": args.wall_seconds,
             "realtime": args.realtime,
@@ -341,7 +479,9 @@ def start_runtime(args):
             "child": None,
             "exit_code": None,
             "limit": None,
+            "kill_sent": False,
             "input_sha256": actual,
+            "input_sha256_pinned": pinned,
             "input_size": CONTAINER_SIZE,
             "emulator_sha256": launch["emulator_sha256"],
             "max_insns": args.max_insns,
@@ -352,7 +492,7 @@ def start_runtime(args):
         descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             process = subprocess.Popen(
-                [sys.executable, str(Path(__file__).resolve()), "_supervise", "--runtime", str(runtime)],
+                [sys.executable, str(SCRIPT_PATH), "_supervise", "--runtime", str(runtime)],
                 stdin=subprocess.DEVNULL,
                 stdout=descriptor,
                 stderr=subprocess.STDOUT,
@@ -361,10 +501,12 @@ def start_runtime(args):
             )
         finally:
             os.close(descriptor)
-        write_json(runtime / "supervisor.json", process_record(process.pid))
+        supervisor_record = process_record(process.pid)
+        write_json(runtime / "supervisor.json", supervisor_record)
 
         deadline = time.monotonic() + args.ready_seconds
         while time.monotonic() < deadline:
+            process.poll()
             state = read_json(runtime / "state.json")
             supervisor = read_json(runtime / "supervisor.json")
             child = state.get("child")
@@ -375,12 +517,25 @@ def start_runtime(args):
                 raise LampError("emulator exited before start acceptance")
             time.sleep(0.05)
         raise LampError("timed out waiting for loader validation")
-    except Exception:
-        try:
-            stop_runtime(runtime)
-        except Exception as cleanup_error:
-            raise LampError("start failed and runtime cleanup also failed") from cleanup_error
+    except Exception as error:
+        if process is not None:
+            process.poll()
+        if runtime is not None:
+            try:
+                cleanup_failed_start(runtime, process, supervisor_record)
+            except Exception as cleanup_error:
+                reason = str(error) if isinstance(error, LampError) else type(error).__name__
+                cleanup_reason = (str(cleanup_error) if isinstance(cleanup_error, LampError)
+                                  else type(cleanup_error).__name__)
+                raise LampError(reason + "; cleanup also failed: " + cleanup_reason) from cleanup_error
+        if process is not None:
+            process.poll()
         raise
+
+
+def start_runtime(args):
+    with lifecycle_lock():
+        return start_runtime_locked(args)
 
 
 def markers_present(path):
@@ -406,10 +561,16 @@ def supervise(runtime_value):
 
     command = [
         launch["bwrap"],
-        "--dev-bind", "/", "/",
+        "--ro-bind", "/", "/",
+        "--ro-bind", launch["input"], launch["input"],
+        "--bind", launch["scratch"], launch["scratch"],
+        "--proc", "/proc",
+        "--dev", "/dev",
         "--unshare-net",
+        "--unshare-pid",
+        "--cap-drop", "ALL",
         "--die-with-parent",
-        "--chdir", launch["runtime"],
+        "--chdir", launch["scratch"],
         launch["emulator"],
         "--app-only",
         "-chip", "BK7231N",
@@ -419,11 +580,16 @@ def supervise(runtime_value):
         command.append("--realtime")
     command.append(launch["input"])
 
-    environment = os.environ.copy()
-    environment["EMU_MAX_INSNS"] = str(launch["max_insns"])
+    environment = {
+        "EMU_MAX_INSNS": str(launch["max_insns"]),
+        "PATH": "/usr/bin:/bin",
+        "HOME": launch["scratch"],
+        "TMPDIR": launch["scratch"],
+        "LANG": "C",
+    }
     child = subprocess.Popen(
         command,
-        cwd=launch["runtime"],
+        cwd=launch["scratch"],
         stdin=subprocess.DEVNULL,
         env=environment,
         start_new_session=True,
@@ -435,6 +601,8 @@ def supervise(runtime_value):
     wall_deadline = time.monotonic() + launch["wall_seconds"]
     term_deadline = None
     kill_deadline = None
+    kill_wait_deadline = None
+    kill_sent = False
     while True:
         return_code = child.poll()
         if return_code is not None:
@@ -454,9 +622,18 @@ def supervise(runtime_value):
         if term_deadline is not None and now >= term_deadline and kill_deadline is None:
             signal_group(state["child"], signal.SIGTERM)
             kill_deadline = now + 2
-        if kill_deadline is not None and now >= kill_deadline:
+        if kill_deadline is not None and now >= kill_deadline and not kill_sent:
             signal_group(state["child"], signal.SIGKILL)
-            kill_deadline = now + 2
+            received.clear()
+            kill_sent = True
+            state["kill_sent"] = True
+            state["exit_code"] = None
+            write_json(state_path, state)
+            kill_wait_deadline = now + 2
+        if kill_sent and now >= kill_wait_deadline:
+            state["exit_code"] = None
+            write_json(state_path, state)
+            return 124
 
         if not state.get("ready") and markers_present(runtime / "emulator.log"):
             state["ready"] = True
@@ -476,25 +653,23 @@ def build_parser():
     commands = parser.add_subparsers(dest="command", required=True)
 
     start = commands.add_parser("start", help="start a bounded isolated emulator")
-    start.add_argument("--input", required=True)
-    start.add_argument("--runtime", required=True)
-    start.add_argument("--emulator", help="optional emulator override; defaults to the setup registration")
-    start.add_argument("--expect-sha256", required=True)
-    start.add_argument("--max-insns", type=positive_integer,
-                       default=int(os.environ.get("EMULATOR_MAX_INSNS", "200000000")))
-    start.add_argument("--wall-seconds", type=positive_integer,
-                       default=int(os.environ.get("EMULATOR_WALL_SECONDS", "300")))
+    start.add_argument("--expect-sha256", help="optional override for the configured SHA-256 pin")
+    start.add_argument("--max-insns", type=positive_integer, default=200000000)
+    start.add_argument("--wall-seconds", type=positive_integer, default=300)
     start.add_argument("--ready-seconds", type=positive_integer, default=15)
     start.add_argument("--realtime", action="store_true")
     start.set_defaults(function=start_runtime)
 
     stop = commands.add_parser("stop", help="stop the emulator and remove its private runtime")
-    stop.add_argument("--runtime", required=True)
-    stop.set_defaults(function=lambda args: stop_runtime(args.runtime))
+    stop.set_defaults(function=lambda args: stop_runtime())
+
+    idle = commands.add_parser("_check-idle")
+    idle.set_defaults(function=lambda args: check_setup_idle())
 
     register = commands.add_parser("_register")
     register.add_argument("--emulator", required=True)
-    register.set_defaults(function=lambda args: register_emulator(args.emulator))
+    register.add_argument("--app-image")
+    register.set_defaults(function=lambda args: register_emulator(args.emulator, args.app_image))
 
     internal = commands.add_parser("_supervise")
     internal.add_argument("--runtime", required=True)
