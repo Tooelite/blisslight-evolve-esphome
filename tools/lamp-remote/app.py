@@ -63,6 +63,7 @@ _last_command = {"service": None, "entity_id": None, "ok": None, "error": None, 
 
 from collections import deque
 _logs = deque(maxlen=200)   # device logs (only arrive if logger is enabled in the firmware YAML)
+_events = deque(maxlen=200)   # state transitions, recorded server-side so no press is lost between UI polls
 
 # expected object_ids per function (Android app: LampEntities)
 EXPECTED = {
@@ -103,6 +104,7 @@ def _jsonable(v):
 def _store(e):
     # keep every field the API sends per entity (full raw dump, incl. all attributes)
     with _lock:
+        prev_state = _entities.get(e.key, {}).get("state")
         d = {}
         for k, v in vars(e).items():
             if k.startswith("_"):
@@ -115,6 +117,9 @@ def _store(e):
         d["group"] = _group_of(e)
         d["updated"] = time.strftime("%H:%M:%S")
         _entities[e.key] = d
+        if prev_state is not None and prev_state != d.get("state"):
+            _events.append({"ts": d["updated"], "entity_id": d.get("object_id") or str(e.key),
+                            "name": d.get("name"), "from": prev_state, "to": d.get("state")})
 
 
 def _on_log(msg):
@@ -199,7 +204,7 @@ INDEX_HTML = """<!doctype html>
 <div id="dev" class="muted"></div>
 <div id="feedback"></div>
 <div id="cards"></div>
-<h2>Button event log (USB-C diagnosis)</h2>
+<h2>Event log (state transitions, USB-C diagnosis)</h2>
 <div id="btnlog" class="muted"></div>
 <details><summary>Raw state (full JSON: all entities, all attributes)</summary><pre id="raw"></pre></details>
 <details><summary>Device logs (only if logger is enabled in the firmware YAML)</summary><pre id="logs"></pre></details>
@@ -207,7 +212,6 @@ INDEX_HTML = """<!doctype html>
 const fmt = s => (s===undefined||s===null)?"-":s;
 const groupTitles = {button:'Cable button', nebula:'Nebula', laser:'Laser', motor:'Motor', light:'Lights', fan:'Fan', switch:'Switches', other:'Other'};
 const groupOrder = ['button','nebula','laser','motor','light','fan','switch','other'];
-const btnEvents = []; const prevBtn = {};
 async function refresh(){
   const r = await fetch('/api/state'); const d = await r.json();
   const c = d.conn;
@@ -235,11 +239,6 @@ async function refresh(){
       const on = e.state==='on' || e.state===true || e.state==='ON';
       let html = `<div class="row"><b>${e.name}</b><span>${fmt(e.state)} <span class="muted">(${e.object_id||e.type})</span></span></div>`;
       if(g==='button'){
-        if(prevBtn[id]!==undefined && prevBtn[id]!==e.state){
-          btnEvents.unshift(d.last_update+'  '+e.name+': '+(on?'pressed':'released'));
-          if(btnEvents.length>30) btnEvents.pop();
-        }
-        prevBtn[id]=e.state;
         html = `<div class="row"><b>${e.name}</b><span style="font-size:1.3em">${on?'⬤ pressed':'○ released'}</span></div>
           <div class="row muted"><span>last change: ${e.updated||'-'}</span></div>`;
       } else if(e.type==='light'){
@@ -261,7 +260,8 @@ async function refresh(){
       card.innerHTML = html; host.appendChild(card);
     }
   }
-  document.getElementById('btnlog').textContent = btnEvents.join('\n');
+  document.getElementById('btnlog').textContent = (d.events||[]).slice().reverse()
+    .map(ev=>`${ev.ts}  ${ev.name||ev.entity_id}: ${ev.from} -> ${ev.to}`).join('\n');
   document.getElementById('raw').textContent = JSON.stringify(d, null, 1);
   document.getElementById('logs').textContent = (d.logs||[]).map(l=>`${l.ts} [${l.level||''}] ${l.tag?l.tag+': ':''}${l.message}`).join('\n');
 }
@@ -290,6 +290,7 @@ def api_state():
             "entities": dict(_entities),
             "last_command": dict(_last_command),
             "logs": list(_logs),
+            "events": list(_events),
             "last_update": time.strftime("%H:%M:%S"),
         }
     return jsonify(snap)

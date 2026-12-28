@@ -49,7 +49,7 @@ Source: [Tooelite/blisslight-evolve-esphome-android](https://github.com/Tooelite
 ### Presentation (adopted)
 
 - Group entities by function, not as a raw list: output mapping NEBULA / LASER / MOTOR with expected object-ids (`rgb_light`, `star_laser`, `star_motor`; label = display name).
-- Cable button as its own prominent status (pressed/released, with timestamp of the last change) plus a button event log (timestamped press/release transitions) - directly usable for the USB-C button investigation in the [emulator roadmap](evolve/emulator-roadmap.md).
+- Cable button as its own prominent status (pressed/released, with timestamp of the last change) plus an event log of all state transitions recorded server-side with timestamps (so even a press shorter than the UI poll interval is not lost) - directly usable for the USB-C button investigation in the [emulator roadmap](evolve/emulator-roadmap.md). The API pushes state changes via `subscribe_states`; the UI poll only refreshes the view.
 - Command feedback in the UI (success/failure of a service call visible), not fire-and-forget.
 - Full raw data per entity (every field the API sends, all attributes as key/value, unfiltered), all `device_info` fields, a collapsible raw JSON dump of the complete state, and a device log stream (`subscribe_logs`) - for diagnosis while the physical button signal path is still unknown. Note: the native API does not expose pin numbers; it exposes every entity with state and attributes. Pin mapping is answered by the CBU datasheet plus a diagnostic firmware that registers candidate GPIOs as binary_sensors (see emulator roadmap).
 - Device identity (name, ESPHome version, MAC from `device_info`) to confirm the right lamp was reached.
