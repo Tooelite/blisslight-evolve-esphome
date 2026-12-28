@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import time
@@ -15,6 +16,7 @@ import unittest
 SCRIPT_DIR = Path(__file__).resolve().parent.parent
 START = SCRIPT_DIR / "start.sh"
 STOP = SCRIPT_DIR / "stop.sh"
+HELPER = SCRIPT_DIR / "emulator_lamp.py"
 CONTAINER_SIZE = 0x118F70
 
 FAKE_EMULATOR = """#!/usr/bin/python3
@@ -48,6 +50,7 @@ class LifecycleTest(unittest.TestCase):
         self.emulator.write_text(FAKE_EMULATOR, encoding="utf-8")
         self.emulator.chmod(0o755)
         self.runtime = self.temp / "runtime"
+        self.config_home = self.temp / "config"
         self.process_groups = []
 
     def tearDown(self):
@@ -68,7 +71,9 @@ class LifecycleTest(unittest.TestCase):
 
     def run_script(self, script, *arguments):
         environment = os.environ.copy()
+        environment.pop("BEKENEMULATOR_BIN", None)
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
+        environment["XDG_CONFIG_HOME"] = str(self.config_home)
         return subprocess.run(
             [str(script), *map(str, arguments)],
             capture_output=True,
@@ -78,18 +83,24 @@ class LifecycleTest(unittest.TestCase):
             check=False,
         )
 
-    def start(self, *extra, expected_hash=None):
-        return self.run_script(
-            START,
+    def start(self, *extra, expected_hash=None, with_emulator_option=True):
+        arguments = [
             "--input", self.input,
             "--runtime", self.runtime,
-            "--emulator", self.emulator,
+        ]
+        if with_emulator_option:
+            arguments.extend(("--emulator", self.emulator))
+        arguments.extend((
             "--expect-sha256", expected_hash or self.input_hash,
             "--max-insns", "1000000",
             "--wall-seconds", "30",
             "--ready-seconds", "5",
-            *extra,
-        )
+        ))
+        arguments.extend(extra)
+        return self.run_script(START, *arguments)
+
+    def register_emulator(self):
+        return self.run_script(HELPER, "_register", "--emulator", self.emulator)
 
     def record_process_groups(self):
         state = json.loads((self.runtime / "state.json").read_text(encoding="utf-8"))
@@ -131,6 +142,28 @@ class LifecycleTest(unittest.TestCase):
         result = self.start()
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.runtime.exists())
+
+    def test_registered_emulator_needs_no_export_or_option(self):
+        registered = self.register_emulator()
+        self.assertEqual(registered.returncode, 0, registered.stderr)
+        config_dir = self.config_home / "blisslight-evolve-esphome"
+        config_file = config_dir / "emulator.json"
+        self.assertEqual(stat.S_IMODE(config_dir.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(config_file.stat().st_mode), 0o600)
+
+        started = self.start(with_emulator_option=False)
+        self.assertEqual(started.returncode, 0, started.stderr)
+        self.record_process_groups()
+        stopped = self.run_script(STOP, "--runtime", self.runtime)
+        self.assertEqual(stopped.returncode, 0, stopped.stderr)
+        self.assertFalse(self.runtime.exists())
+
+    def test_missing_registration_fails_cleanly(self):
+        result = self.start(with_emulator_option=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.runtime.exists())
+        self.assertIn("run setup.sh", result.stderr)
+        self.assertNotIn("export", result.stderr)
 
     def test_wall_limit_stops_emulator(self):
         started = self.start("--wall-seconds", "1")

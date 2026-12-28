@@ -28,6 +28,7 @@ The script performs these steps:
 3. Check and apply `scripts/emulator/patches/bk7231n-app-only.patch`.
 4. Build the `cli` and `tests` targets.
 5. Verify that `bekensim --help` exposes `--app-only`.
+6. Register the binary in the private per-user configuration for automatic `start.sh` discovery.
 
 To force a complete rebuild, append `--force`. No clean, reset, stash, or history-changing Git command is used.
 
@@ -39,6 +40,8 @@ scripts/emulator/setup.sh --existing-dir /absolute/external/BekenEmulator --jobs
 
 This mode only creates or updates build artifacts. It requires the app-only loader source to be present and never applies the patch, edits source files, cleans the tree, or changes Git history. It is intended for an explicitly approved existing working tree, including one with uncommitted loader work.
 
+Both build modes register the emulator in `${XDG_CONFIG_HOME:-$HOME/.config}/blisslight-evolve-esphome/emulator.json`. The configuration directory has mode `700` and the file mode `600`. Only the emulator location is registered; no app image, image hash, credentials, or runtime path is stored there.
+
 ## Input contract
 
 `start.sh` accepts one complete encoded BK7231N LibreTiny app container of exactly `0x118F70` bytes. It is not a UF2 file, a renamed UF2, a partial dump, or a complete flash image.
@@ -49,10 +52,9 @@ The caller must supply the approved SHA-256 identity with `--expect-sha256`. The
 
 ## Start
 
-Set the emulator binary and caller-owned private values in the environment, then run:
+Run `setup.sh` once to build and register the emulator. Afterwards, neither an environment export nor an `--emulator` option is needed; `start.sh` resolves the registered binary internally:
 
 ```bash
-export BEKENEMULATOR_BIN="$EMULATOR_SOURCE/bekensim"
 scripts/emulator/start.sh \
   --input "$APPROVED_APP_CONTAINER" \
   --runtime "$EMULATOR_RUNTIME" \
@@ -61,7 +63,7 @@ scripts/emulator/start.sh \
   --wall-seconds 300
 ```
 
-`EMULATOR_RUNTIME` may be absent or an existing empty directory with mode `700`; its parent must exist. A non-empty runtime is rejected rather than cleaned automatically.
+The app image remains an explicit runtime parameter and is never hardcoded into the scripts. `EMULATOR_RUNTIME` may be absent or an existing empty directory with mode `700`; its parent must exist. A non-empty runtime is rejected rather than cleaned automatically.
 
 The start sequence:
 
@@ -76,6 +78,7 @@ The start sequence:
 
 Optional settings:
 
+- `--emulator` overrides the registered binary for one invocation; `BEKENEMULATOR_BIN` remains an optional environment override, not a required export.
 - `--realtime` enables the emulator's realtime pacing.
 - `EMULATOR_MAX_INSNS` and `EMULATOR_WALL_SECONDS` change the defaults when the corresponding options are omitted.
 - `--ready-seconds` changes the loader-validation wait limit.
@@ -96,6 +99,6 @@ If a process identity changed, processes remain alive, or unrecognised files app
 PYTHONDONTWRITEBYTECODE=1 python3 scripts/emulator/tests/test_lifecycle.py -v
 ```
 
-The tests use a harmless fake emulator with real Bubblewrap isolation and temporary public inputs. They cover start/readiness, duplicate-start rejection, wrong-hash rejection, input permissions, wall-time limits, process-group cleanup, runtime removal, and idempotent stop. They do not execute private firmware and are not a substitute for the loader's synthetic fixture suite or the roadmap's lamp-function acceptance.
+The tests use a harmless fake emulator with real Bubblewrap isolation and temporary public inputs. They cover private registration, start without an export or emulator option, missing-registration handling, start/readiness, duplicate-start rejection, wrong-hash rejection, input permissions, wall-time limits, process-group cleanup, runtime removal, and idempotent stop. They do not execute private firmware and are not a substitute for the loader's synthetic fixture suite or the roadmap's lamp-function acceptance.
 
 See [Emulator-assisted firmware diagnosis](emulator.md) and the [emulator roadmap](emulator-roadmap.md) for evidence boundaries and the remaining API/GPIO acceptance order.

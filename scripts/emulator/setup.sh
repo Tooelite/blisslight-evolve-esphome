@@ -20,6 +20,7 @@ Usage:
 --new-dir clones the pinned upstream, applies the app-only patch and builds.
 --existing-dir only builds an existing patched tree; it never changes source,
 cleans, stashes, resets or applies the patch. --force passes -B to make.
+Both modes register the binary privately so start.sh needs no export.
 EOF
 }
 
@@ -93,4 +94,5 @@ MAKE_FLAGS=
 # shellcheck disable=SC2086
 make -C "$DIRECTORY" $MAKE_FLAGS -j"$JOBS" cli tests
 "$DIRECTORY/bekensim" --help 2>&1 | grep -q -- '--app-only'
-printf 'Emulator setup and build completed; app-only CLI is present.\n'
+python3 "$SCRIPT_DIR/emulator_lamp.py" _register --emulator "$DIRECTORY/bekensim"
+printf 'Emulator setup, build, and private user registration completed.\n'

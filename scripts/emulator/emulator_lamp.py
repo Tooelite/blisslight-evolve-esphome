@@ -87,13 +87,64 @@ def prepare_input(value):
     return path
 
 
-def prepare_emulator(value):
-    if not value:
-        raise LampError("set BEKENEMULATOR_BIN or pass --emulator")
+def config_directory():
+    root = absolute_path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return root / "blisslight-evolve-esphome"
+
+
+def prepare_config_directory(create=False):
+    path = config_directory()
+    if path.exists():
+        if path.is_symlink() or not path.is_dir():
+            raise LampError("emulator config directory must not be a symlink")
+        info = path.stat()
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise LampError("emulator config directory must be owned by the user with mode 700")
+    elif create:
+        path.mkdir(mode=0o700, parents=True, exist_ok=False)
+    return path
+
+
+def read_emulator_config():
+    directory = config_directory()
+    if not directory.exists():
+        return {}
+    prepare_config_directory()
+    path = directory / "emulator.json"
+    if not path.exists():
+        return {}
+    info = path.lstat()
+    if (path.is_symlink() or not stat.S_ISREG(info.st_mode) or
+            info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077):
+        raise LampError("emulator config must be a private regular file owned by the user")
+    return read_json(path)
+
+
+def validate_emulator(value):
     path = absolute_path(value).resolve(strict=True)
     if not path.is_file() or not os.access(path, os.X_OK):
         raise LampError("emulator must be an executable file")
     return path
+
+
+def prepare_emulator(value):
+    candidate = value or os.environ.get("BEKENEMULATOR_BIN")
+    if not candidate:
+        candidate = read_emulator_config().get("emulator")
+    if not candidate:
+        raise LampError("no emulator registered; run setup.sh first or pass --emulator")
+    return validate_emulator(candidate)
+
+
+def register_emulator(value):
+    emulator = validate_emulator(value)
+    directory = prepare_config_directory(create=True)
+    config = read_emulator_config()
+    config["emulator"] = str(emulator)
+    path = directory / "emulator.json"
+    write_json(path, config)
+    path.chmod(0o600)
+    print("Emulator registered; start.sh needs no environment export.")
 
 
 def sha256_file(path):
@@ -124,7 +175,7 @@ def read_json(path):
         with path.open("r", encoding="utf-8") as handle:
             value = json.load(handle)
     except (OSError, ValueError) as error:
-        raise LampError("invalid or unreadable runtime state") from error
+        raise LampError("invalid or unreadable JSON file") from error
     if not isinstance(value, dict):
         raise LampError("invalid runtime state")
     return value
@@ -427,7 +478,7 @@ def build_parser():
     start = commands.add_parser("start", help="start a bounded isolated emulator")
     start.add_argument("--input", required=True)
     start.add_argument("--runtime", required=True)
-    start.add_argument("--emulator", default=os.environ.get("BEKENEMULATOR_BIN"))
+    start.add_argument("--emulator", help="optional emulator override; defaults to the setup registration")
     start.add_argument("--expect-sha256", required=True)
     start.add_argument("--max-insns", type=positive_integer,
                        default=int(os.environ.get("EMULATOR_MAX_INSNS", "200000000")))
@@ -440,6 +491,10 @@ def build_parser():
     stop = commands.add_parser("stop", help="stop the emulator and remove its private runtime")
     stop.add_argument("--runtime", required=True)
     stop.set_defaults(function=lambda args: stop_runtime(args.runtime))
+
+    register = commands.add_parser("_register")
+    register.add_argument("--emulator", required=True)
+    register.set_defaults(function=lambda args: register_emulator(args.emulator))
 
     internal = commands.add_parser("_supervise")
     internal.add_argument("--runtime", required=True)
