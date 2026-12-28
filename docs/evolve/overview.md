@@ -19,6 +19,7 @@ The Evolve configuration covers model **`SKY-EVOLVE-B-RCWB`** with a **Tuya CBU 
 ## Emulator and firmware diagnostics
 
 - Inspect the BK7231N application in the emulator before changing firmware or wiring. [Emulator guide](emulator.md) · [Setup](emulator-setup.md) · [Roadmap](emulator-roadmap.md)
+- Poll the lamp live and remote-control it from the Debian laptop. [Lamp Remote concept](lamp-remote.md)
 
 ## Related model
 

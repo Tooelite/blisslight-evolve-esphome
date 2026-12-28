@@ -61,6 +61,7 @@ Use the original projector power supply. Keep the laser electrically disconnecte
 - [Emulator-assisted firmware diagnosis](docs/evolve/emulator.md) - verified scope and evidence limits.
 - [Reproducible emulator setup and lifecycle](docs/evolve/emulator-setup.md) - pinned build plus bounded, isolated start/stop scripts.
 - [Emulator roadmap](docs/evolve/emulator-roadmap.md) - next measurable proof steps and acceptance criteria.
+- [Lamp Remote (concept)](docs/evolve/lamp-remote.md) - local helper app that polls the lamp over the encrypted native API and shows entities live in the browser, with remote control.
 - [USB-C power-cable button](docs/evolve/wiring.md#usb-c-power-cable-button-important) - physical location, unverified GPIO14 mapping and implications for firmware and emulator tests.
 
 ## License
