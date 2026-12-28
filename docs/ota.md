@@ -20,8 +20,11 @@ Paths 2 and 3 use the same OTA procedure once native ESPHome OTA is enabled and 
 
 ## Before uploading
 
+> [!IMPORTANT]
+> The [pre-OTA emulator gate](emulator-roadmap.md#pre-ota-emulator-gate) is **not implemented**. The checks in this guide do not satisfy that gate, and the emulator roadmap currently gives no approval for an OTA transfer.
+
 - **Connection.** Find the projector's current IP in the router or through the ESPHome integration. Keep the enclosure closed and the original power supply and 2.4 GHz Wi-Fi available. The CLI connects over the local network. [Confirm the running firmware](troubleshooting.md#confirm-the-running-firmware)
-- **OTA port.** Check the YAML used for the installed firmware. The supplied template enables native ESPHome OTA on the BK7231N default port, **TCP 8892**. [Project YAML](../firmware/esphome/galaxy-evolve-v0.3-dev.yaml#L20-L45) · [ESPHome OTA settings](https://esphome.io/components/ota/esphome/#configuration-variables)
+- **OTA port.** Check the YAML used for the installed firmware. The supplied template enables native ESPHome OTA without a custom `port`; for the BK72XX platform, the ESPHome default is **TCP 8892**. [Project YAML](../firmware/esphome/galaxy-evolve-v0.3-dev.yaml#L20-L45) · [ESPHome OTA settings](https://esphome.io/components/ota/esphome/#configuration-variables)
 - **Credentials.** Connect using the OTA settings of the running firmware. The template has a separate OTA password and API encryption key. Keep the installed Wi-Fi and OTA settings in the new build unless you intend to change them. [Changing the OTA password](https://esphome.io/components/ota/esphome/#updating-the-password)
 - **Images.** Keep the previous working CBU image and its private YAML for recovery. Inspect the UF2 you intend to upload, whether built in the CLI or downloaded from Device Builder. [Build options and UF2 checks](build.md) · [Device Builder download](https://docs.libretiny.eu/docs/projects/esphome/#build-upload)
 

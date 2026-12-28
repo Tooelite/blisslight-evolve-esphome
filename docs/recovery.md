@@ -25,13 +25,15 @@ Only continue if both SHA-256 checks succeed and report `OK`. The raw-image hash
 
 ## 2. Identify the target
 
-Follow [FT232 wiring](wiring.md). Use 3.3 V UART I/O, crossed RX/TX, a shared GND and a brief CEN-to-GND reset while `ltchiptool` waits.
+Follow [FT232 wiring](wiring.md). Use 3.3 V UART I/O, crossed RX/TX, a shared GND and a brief CEN-to-GND reset while `ltchiptool` waits. Identify the actual adapter and set `PORT` as described in the [serial-port checks](flash.md#find-and-check-the-serial-port); prefer its stable `/dev/serial/by-id/…` path. `/dev/ttyUSB0` is only an example and must not be used unless it is the port you identified.
 
 ```bash
-ltchiptool flash info bk7231n -d /dev/ttyUSB0
+PORT=/dev/ttyUSB0  # Example only; replace with the identified adapter.
+ls -l "$PORT"
+ltchiptool flash info bk7231n -d "$PORT"
 ```
 
-Confirm **BK7231N** and **2 MiB flash**. Stop if either differs.
+Confirm **BK7231N** and **2 MiB flash**. Stop if either differs. Keep the same verified `PORT` for the write step.
 
 ## 3. Write the complete raw image
 
@@ -39,7 +41,7 @@ Check the installed tool's syntax with `ltchiptool flash write --help` before pr
 
 ```bash
 ltchiptool flash write \
-  -d /dev/ttyUSB0 \
+  -d "$PORT" \
   -f bk7231n \
   -s 0x000000 \
   -S 0x000000 \

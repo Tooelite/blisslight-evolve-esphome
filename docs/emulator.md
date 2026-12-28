@@ -2,7 +2,7 @@
 
 Use [BekenEmulator](https://github.com/openshwprojects/BekenEmulator) to investigate the Evolve's BK7231N firmware without repeatedly flashing the physical projector. It is a diagnostic aid, not a substitute for hardware validation.
 
-**Support level:** the public upstream baseline is buildable and testable. Project-specific support is limited to app-only startup, initialization diagnosis, and scripted process lifecycle. A bounded diagnostic run also reached association and DHCP offer/ACK in a legacy virtual-peer model under an explicit timer-v2 assumption and without a forced MAC write. No real ESPHome API client exchange or command-driven control is established. The pinned build and bounded start/stop interface are documented in [Reproducible BK7231N emulator setup and lifecycle](emulator-setup.md).
+**Support level:** the public upstream baseline is buildable and testable. Project-specific support is limited to app-only startup, initialization diagnosis, and scripted process lifecycle. A historical bounded diagnostic run predating the current scripts also reached association and DHCP offer/ACK in a legacy virtual-peer model under an explicit timer-v2 assumption and without a forced MAC write. No real ESPHome API client exchange or command-driven control is established. The pinned build and bounded start/stop interface are documented in [Reproducible BK7231N emulator setup and lifecycle](emulator-setup.md).
 
 ## Reference firmware identity
 
@@ -25,7 +25,7 @@ scripts/emulator/start.sh
 scripts/emulator/stop.sh
 ```
 
-Start reads the local configuration. See [Installation and configuration](emulator-setup.md#install-or-rebuild) for config keys, permissions, rebuilds, and evidence limits.
+Start reads the local configuration. See [Installation and configuration](emulator-setup.md) for config keys, permissions, rebuilds, and evidence limits.
 
 ## Public upstream baseline
 
@@ -47,13 +47,13 @@ This manual sequence is not the project installation: it neither applies the pro
 | Application input | The decrypted application matches an independent official [`ltchiptool`](https://github.com/libretiny-eu/ltchiptool) decode byte for byte. Application/header CRCs and the RBL data hash pass. | A complete verified flash image for full-boot and OTA tests |
 | CPU/startup | The LibreTiny 1.14.0 application executes real ARM instructions. Bounded runs completed without a fatal emulator error or reset-counter entry. Diagnostic runs with 10M, 50M, 100M, and 200M instruction caps exited with code 0 before their 30-second wall limit; observed runtime increased with the cap, supporting enforcement of the configured limit. | Sustained RTOS/ESPHome stability and exact long-run instruction accounting; this is not a long-term test |
 | Script lifecycle | With the approved private reference, argument-free `start.sh` emitted the unpinned diagnostic warning, verified loader markers, reached the LibreTiny banner with live isolated process groups, and used the verified external runtime input copy. `stop.sh` removed the process groups and external private runtime; repeated stop was idempotent. Local JSON configuration needs no export or path argument. Nineteen public lifecycle tests pass, including read-only control state, fail-closed records, concurrent lifecycle/setup calls, active-run setup refusal, and staging rollback. Unpinned diagnostic starts do not establish approved input identity. | Long-duration stability and API-based status; this is not lamp-function acceptance |
-| Wi-Fi/IP | Under an explicit timer-v2 diagnostic assumption and without a forced MAC write, the unchanged application completed PSK derivation, association, and DHCP offer/ACK in the legacy virtual-peer model. | A production timer correction, real radio/CCMP behavior, sustained network stability, and API reachability |
+| Wi-Fi/IP | Historical experiment predating the current scripts: under an explicit timer-v2 diagnostic assumption and without a forced MAC write, the unchanged application completed PSK derivation, association, and DHCP offer/ACK in the legacy virtual-peer model. | Reproduction through the current `start.sh`, a production timer correction, real radio/CCMP behavior, sustained network stability, and API reachability |
 | ESPHome API | No real client exchange has been established. | Encrypted device info, entities, and state subscriptions through an established client |
-| Fog/laser/motor | GPIO/PWM initialization was observed. | Command-driven before/after virtual GPIO/PWM measurements |
+| Fog/laser/motor | GPIO/PWM initialization was observed. | Command-driven before/after virtual GPIO/PWM measurements for channels marked `covered` in the frozen acceptance matrix; items marked `not virtualized` are documented limits, not failures ([acceptance scope](emulator-roadmap.md#lamp-function-acceptance)) |
 | Button | The physical cable/power/signal path is not modeled. | A test of the actual path; a GPIO14 simulation is insufficient |
 | Bootloader/OTA/hardware | These are outside the app-only run. | Separate boot-path and physical-hardware validation |
 
-The Wi-Fi result is diagnostic evidence only. It is not proof of real radio behavior, Wi-Fi CCMP, a production emulator fix, or a working ESPHome API. The established results do not justify approving firmware, YAML, or GPIO changes.
+The Wi-Fi result is historical diagnostic evidence only. Current `start.sh` uses `--unshare-net` and does not supply the legacy virtual-peer options; no reproduction through it is established. The experiment is not proof of real radio behavior, Wi-Fi CCMP, a production emulator fix, or a working ESPHome API. The established results do not justify approving firmware, YAML, or GPIO changes.
 
 ## Next measurable proof goal
 

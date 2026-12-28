@@ -22,6 +22,8 @@ scripts/
     ├── start.sh
     ├── stop.sh
     ├── emulator_lamp.py
+    ├── patches/                   # pinned app-only patch and license note
+    ├── tests/                     # public lifecycle tests
     └── emulator-tmp/              # generated checkout/build only, ignored, mode 700
 ```
 
@@ -48,11 +50,11 @@ install -m 600 scripts/emulator/config.example.json scripts/emulator/config.json
 
 | Key | Meaning |
 | --- | --- |
-| `app_image` | Required app container. Use an absolute path outside the repository; the file must be owned by the user, inaccessible to group/others, and exactly `0x118F70` bytes. Relative paths are resolved from `scripts/emulator/`. |
+| `app_image` | Required app container. Use an absolute path outside the repository; the file must be owned by the user, use private permissions (set exact mode `600`), and be exactly `0x118F70` bytes. Relative paths are resolved from `scripts/emulator/`. |
 | `emulator_path` | Written by `setup.sh`. Relative paths are resolved from `scripts/emulator/`, so the script directory and `emulator-tmp/` can be moved together while stopped. |
 | `expect_sha256` | Optional external identity pin: `null` or 64 hexadecimal characters. A CLI `--expect-sha256` overrides this value for one start. |
 
-The configuration file must be a non-symlink regular file owned by the user and inaccessible to group/others. Start rejects insecure permissions with a `chmod 600` hint. Setup repairs the mode of an existing regular config before updating it, but rejects symlinks and files owned by another user.
+Private files must use exact mode `600`. For `app_image` and `config.json`, start validates user ownership and rejects every group/other permission bit, but does not enforce the exact owner bits; set mode `600` explicitly rather than relying on that minimum check. The configuration file must also be a non-symlink regular file. Start rejects insecure permissions with a `chmod 600` hint. Setup repairs an existing regular config to mode `600` before updating it, but rejects symlinks and files owned by another user.
 
 ## Install or rebuild
 
@@ -116,6 +118,8 @@ Without a pin, start emits a warning and records `input_sha256_pinned: false`. T
 PYTHONDONTWRITEBYTECODE=1 python3 scripts/emulator/tests/test_lifecycle.py -v
 make -C scripts/emulator/emulator-tmp/BekenEmulator check
 ```
+
+Here, `make check` builds `unittests` when needed and executes it. In contrast, `make -j2 cli tests` in the public-baseline guide builds the CLI and test binaries; the subsequent `./unittests` runs only the unit-test binary.
 
 The 19 lifecycle tests use temporary script copies, fake emulators, real Bubblewrap sandboxes, and public synthetic inputs. They cover literal argument-free start, local config provisioning and permission repair, idempotent setup, setup refusal during an active run, pinned and unpinned starts, wrong-hash rejection, duplicate and concurrent lifecycle calls, concurrent setup and failed-clone rollback, read-only control/input tamper attempts, fail-closed missing or empty records, unknown files, dangling links, wall limits, observed SIGKILL escalation, and post-spawn cleanup.
 

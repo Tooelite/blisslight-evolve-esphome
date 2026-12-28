@@ -90,7 +90,7 @@ Edit **only the local copy** and fill all five `INSERT_*` placeholders.
 | `api.encryption.key` | Base64-encoded 32-byte API encryption key |
 | `ota[0].password` | ESPHome OTA password |
 
-Keep the supplied Wi-Fi, logging and GPIO settings. The projector uses its original hardware MAC. [Wi-Fi behavior](troubleshooting.md#wi-fi-connection) · [Logging](troubleshooting.md#logging) · [GPIO assignments](wiring.md#firmware-pin-assignments)
+Keep the supplied Wi-Fi, logging and GPIO settings. The projector uses its original hardware MAC. [Wi-Fi behavior](troubleshooting.md#confirmed-evolve-wi-fi-fix-wifihidden-true) · [Logging](troubleshooting.md#logging) · [GPIO assignments](wiring.md#firmware-pin-assignments)
 
 ### Check that the private YAML stays out of Git
 
