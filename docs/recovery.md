@@ -12,16 +12,16 @@ The dump includes a CRC-valid bootloader RBL header at `0x10F9A`, an application
 From the repository root:
 
 ```bash
-echo '2665124ef072fe579b4f38f85e39352cd08a35a0b71167b4706e0e39b40b6d37  firmware/recovery/evolve-reference-firmware-bk7231n-v1.0.tar.gz' | sha256sum -c -
-
 tar -xOzf firmware/recovery/evolve-reference-firmware-bk7231n-v1.0.tar.gz \
   'readResult_BK7231N_QIO_bliss_2023-14-6--12-56-58.bin' \
   > firmware/recovery/recovery-image.bin
 
-echo '07a76fa01817d4924cebe72b3ebfe789a86bdb3c94418d7570baaf10e1b58da0  firmware/recovery/recovery-image.bin' | sha256sum -c -
+(
+  cd firmware/recovery && sha256sum -c SHA256SUMS
+)
 ```
 
-Only continue if both SHA-256 checks succeed and report `OK`. The raw-image hash identifies the exact documented 2 MiB reference file. Stop on any extraction or checksum error. The extracted binary is Git-ignored.
+Only continue if extraction succeeds and the check reports `recovery-image.bin: OK`. [`SHA256SUMS`](../firmware/recovery/SHA256SUMS) identifies the exact documented 2 MiB raw payload. The gzip container is deliberately not hash-pinned because recompression can change its bytes without changing that payload. Stop on any extraction or checksum error. The extracted binary is Git-ignored.
 
 ## 2. Identify the target
 

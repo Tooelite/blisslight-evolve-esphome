@@ -72,7 +72,7 @@ A separately labeled composite input extends emulator coverage beyond the app-on
 
 | Step | Required behavior | Acceptance evidence |
 | --- | --- | --- |
-| Donor verification | Extract the archive and verify the raw dump byte-for-byte against the documented SHA-256 before copying. | Verified hash recorded in the private runtime. |
+| Donor verification | Extract the archive and verify the raw dump byte-for-byte against the [documented SHA-256](../firmware/recovery/SHA256SUMS) before copying. | Verified hash recorded in the private runtime. |
 | App insertion | Insert the reference application at the app partition with correct CRC16 striping; all other regions unchanged. | App bytes re-verified byte-for-byte against the reference UF2 after insertion. |
 | Boot-path run | A bounded, isolated run boots the composite: the bootloader validates RBL header/CRCs and transfers control to the ESPHome application. | UART transcript shows bootloader validation and application start, without emulator run error or reset-counter entry. |
 

@@ -7,8 +7,8 @@ This [archive](evolve-reference-firmware-bk7231n-v1.0.tar.gz) contains a **2 MiB
 | File | `evolve-reference-firmware-bk7231n-v1.0.tar.gz` |
 | Original BIN | `readResult_BK7231N_QIO_bliss_2023-14-6--12-56-58.bin` |
 | Raw size | 2,097,152 bytes (`0x200000`) |
-| Raw SHA-256 | `07a76fa01817d4924cebe72b3ebfe789a86bdb3c94418d7570baaf10e1b58da0` |
-| Archive SHA-256 | `2665124ef072fe579b4f38f85e39352cd08a35a0b71167b4706e0e39b40b6d37` |
+
+Verify the extracted `recovery-image.bin` with [`SHA256SUMS`](SHA256SUMS). The checksum covers the raw payload, not the gzip container, so recompressing the archive does not change the expected value. It is not a signature.
 
 Compatibility and successful restoration of this reference dump are not guaranteed for other devices or hardware revisions.
 
