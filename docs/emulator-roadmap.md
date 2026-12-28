@@ -14,17 +14,15 @@ Not established: real ESPHome `publish`/client `status`, device info/entities/st
 
 ## Lamp service interface
 
-The helper shall expose:
-
-Established script interface:
+Use the [setup guide](emulator-setup.md) to prepare the private app container. Replace the example path with its absolute path.
 
 ```bash
-scripts/emulator/setup.sh --app-image <approved-private-app-container>
+scripts/emulator/setup.sh --app-image /absolute/external/path/to/app-container.rbl
 scripts/emulator/start.sh
 scripts/emulator/stop.sh
 ```
 
-Planned lamp-service commands, not yet implemented:
+The following lamp-service commands are planned.
 
 ```bash
 emulator-lamp publish --mode loopback
@@ -80,40 +78,18 @@ A separately labeled composite input extends emulator coverage beyond the app-on
 
 **Scope and labeling.** The composite is a synthetic diagnostic input: donor base plus reference application. It is not a dump of any physical device and does not establish device-specific behavior (calibration, MAC), radio behavior, or the OTA write path; the OTA path into the download partition requires a separate bounded test with its own acceptance criteria. The composite contains the private reference application and stays outside this repository, subject to the rules in [Emulator-assisted firmware diagnosis](emulator.md).
 
-**Own-device full dump alternative.** A 2 MiB dump read over UART from the project's own Evolve (ltchiptool, BK7231N ROM download mode) supersedes the composite as a boot-path reference, because it contains the device's real bootloader, calibration, and MAC alongside the reference application. Such a dump contains credentials and device identifiers and stays outside this repository.
-
-For the accepted alternative and its limits, see [Own-device full dump](#own-device-full-dump).
-
 ## Own-device full dump
 
-**Closed 2026-12-28 · verified reconstruction.** This milestone accepts either a direct 2 MiB UART dump or a separately labeled reconstruction with the evidence below. The direct read failed in sector 0. No erase or write was used for acquisition. Retain the reconstruction label in all downstream results.
+**Closed on 28 December 2026 with a reconstructed 2 MiB ESPHome image.** A direct, verified read of sector 0 remains unavailable. Label the image as reconstructed in every emulator result. [Acquisition and verification](bootloader-reconstruction.md) · [UART backup procedures](flash.md#uart-backup-procedures)
 
-- Bytes `[0x000000, 0x0001FE)` come from a common 510-byte reference prefix. The remaining bytes come from the device, with repeatable raw data through `0x000FFF` and a CRC-checked ltchiptool read from `0x001000` through `0x1FFFFF`. The complete 68 KiB bootloader matches the SHA-256-verified recovery donor byte for byte. The device's RBL checks and 1,873 payload CRC16 frames pass.
-- The private record includes the image and partition hashes, acquisition limits, archive location and verification steps. Both UF2 write regions match the installed app. The archived build configuration specifies GPIO14, `INPUT_PULLDOWN_16`, `inverted: false`.
-- OTA diagnosis produced a negative result. The first 4 KiB are all FF. Residual data has no identifiable complete RBL image. The failed transfer's contents and cause remain unknown.
-- This closes the backup work item only. The original direct acquisition procedure is retained below for future comparison. No emulator boot, OTA transfer, button operation or restoration is certified by this decision.
+| Acceptance check | Result |
+| --- | --- |
+| Account for every flash range | The first 510 bytes came from a matching reference. All remaining bytes came from the projector. The complete bootloader matched the verified recovery donor. |
+| Verify the image and preserve provenance | Bootloader frame and RBL checks passed. The private archive was unpacked and verified. It includes the image, provenance and region hashes. |
+| Identify the installed application | Both UF2 write regions matched the reference build. The archived YAML uses GPIO14 with `INPUT_PULLDOWN_16` and `inverted: false`. |
+| Identify the failed OTA image | The download area starts with 4 KiB of erased bytes. No complete failed image could be identified in the remaining data. |
 
-### Evidence and limits
-
-The [UART fallback](flash.md#crc-failure-at-address-zero) preserved the device-specific data. Across 25 initial samples, bytes from `0x01FE` to the end of sector 0 agreed. In 500 further reads, every sample differed at `0x00F6`. Four CEN cycles with two immediate reads each also failed to yield a matching sector. The CRC command samples flash separately from the UART data transfer. A matching short-range CRC cannot replace a missing raw read. The cause remains unresolved.
-
-The first 510 bytes were common to 60 comparison images. The lamp's own RBL header, obtained from the CRC-checked range, supplied independent CRC32 and FNV-1a checks for the bootloader payload. The complete reconstructed bootloader also matched the [recovery donor](../firmware/recovery/README.md). These checks support the reconstruction for this unit only. Preserve the acquisition files separately from the derived image.
-
-The private archive was unpacked and verified against its SHA-256 manifest. It contains the recovered ESPHome state, not the factory firmware. It excludes BootROM and eFuses. The archive is unencrypted and must remain private.
-
-### Direct acquisition criteria and shared checks
-
-| Step | Required behavior | Acceptance evidence |
-| --- | --- | --- |
-| Full-range read (direct route only) | Enter ROM download mode over UART and read the entire range `0x000000` through `0x200000` with ltchiptool; no write or erase command at any point. | Read log covers the full range; dump size is exactly 2 MiB; no flash write occurred. |
-| Dump verification | Record the SHA-256 of the complete dump and of each partition region (bootloader, app, OTA/download, calibration). | Hashes and partition offsets recorded in the private runtime. |
-| App-region diagnosis | Compare the app partition against the application from the private reference UF2. | Documented finding: whether the installed application is the reference build or a different one, with the resulting button pin mode (deployment findings 1 and 2). |
-| OTA-region diagnosis | Examine the OTA/download partition for the failed OTA image of 2026-12-27. | Documented finding: identifiable image preserved for emulator testing and recorded in the private runtime, or a documented negative result. |
-| Handling | Treat the dump as private: it contains Wi-Fi credentials, API keys, and device identifiers. | Dump and derivatives stay outside this repository ([Emulator-assisted firmware diagnosis](emulator.md)); storage location recorded in the private runtime. |
-
-For a future direct acquisition use the [complete flash procedure](flash.md#back-up-the-complete-flash) with the explicit UART port and CRC checks. The full range is `[0x000000, 0x200000)`. Record the original read, its log and partition boundaries privately. Investigate any donor mismatch before using the image as a boot reference.
-
-A separate boot-path run after [lamp-function acceptance](#lamp-function-acceptance) must record which input was used. Keep reconstruction results distinct from direct hardware observations and from the donor composite.
+**Next step.** After [lamp-function acceptance](#lamp-function-acceptance), run the [boot-path checks](#composite-image-boot-path-diagnosis) with the input identified in the result. Physical restoration, OTA acceptance and button operation remain separate checks. Keep all device images, logs and identifiers outside the repository.
 
 ## Cable-button evidence base
 
@@ -125,11 +101,9 @@ External findings about the USB-C cable button, collected on 2026-12-27. They in
 
 - A virtual GPIO14 LOW→HIGH transition models the externally evidenced line behavior; a HIGH→LOW transition does not.
 - A simulated press remains a firmware-level model of an evidenced input line. It does not establish the physical power/signal path of the project's own cable, so the lamp-function exclusion of the cable button is unchanged.
-- The repository YAML matched the reference from the start: the initial commit of 2026-11-16 already configured `INPUT_PULLDOWN_16` with `inverted: false`. On 2026-12-27 the pin mode was changed to `INPUT_PULLUP`/`inverted: true` without a documented reason and reverted the same evening after the external evidence was identified. The wrong pin mode never ran on the projector (see Deployment status). The pin mode remains unvalidated on the project's own device; the companion app's cable-button event log is uninformative while the cause of the non-functional button is unresolved. Future template changes follow the YAML comparison acceptance order.
+**Deployment findings.** The private build records and readback establish the installed configuration.
 
-**Deployment findings, updated 2026-12-28.** The private manifest, archived build YAML and byte comparison resolve the earlier deployment questions.
-
-1. **Reference build input.** The archived reference YAML configures Star Button on GPIO14 with `INPUT_PULLDOWN_16` and `inverted: false`. The active-low repository edit does not match that build.
+1. **Reference build input.** The archived reference YAML configures Star Button on GPIO14 with `INPUT_PULLDOWN_16` and `inverted: false`. The temporary active-low template edit on 27 December 2026 was reverted.
 2. **Recovery and OTA.** Both regions written by the recovery UF2 match the installed bytes. The OTA area retains no identifiable complete failed image. A negative search cannot establish what ran before recovery.
 3. **Still open.** Verify the entity and its behavior, then check the cable, receptacle, GPIO14 signal path and hardware variant. The configuration alone does not establish physical button operation. The [pre-OTA emulator gate](#pre-ota-emulator-gate) remains open.
 
@@ -139,7 +113,7 @@ External findings about the USB-C cable button, collected on 2026-12-27. They in
 
 ## Pre-OTA emulator gate
 
-**Incident.** An OTA update on 2026-12-27 soft-bricked the lamp. The cause could not be determined; a corrupt UF2 file is suspected. UART recovery is laborious and must not become the routine recovery path.
+**Incident.** An OTA update on 2026-12-27 soft-bricked the lamp. UART recovery restored the application. The remaining OTA data could not establish the cause.
 
 **Requirement.** Every UF2 application image intended for transfer to the projector must pass the emulator gate below before the transfer. The exact bytes that will be transferred are the bytes that are tested.
 

@@ -46,6 +46,7 @@ The manufacturer's rear label identifies the projector as a **Class 2 laser prod
 ```bash
 command -v ltchiptool
 ltchiptool --version
+ltchiptool flash read --help
 ltchiptool flash write --help
 ```
 
@@ -77,7 +78,7 @@ fuser "$PORT"
 
 ### Check the exact image
 
-In the terminal where you set `PORT`, select the exact UF2 from your private build. [Build guide](build.md)
+For a backup only, skip to [Wiring](#wiring). For a write, set `UF2` to the exact file from your [private build](build.md) or its verified archive. Replace the example path below if needed. Use the same terminal where you set `PORT`.
 
 ```bash
 UF2=firmware/esphome/.esphome/build/galaxy-lamp-v0.3-dev/.pioenvs/galaxy-evolve-lamp-01/firmware.uf2
@@ -99,7 +100,18 @@ sha256sum "$UF2"
 
 ## UART backup procedures
 
-Run the common setup once, then each command block separately in the same terminal. `PORT` must come from the serial-port checks above. The executable is written as `ltchiptool`; use the existing installation on `PATH` as described in the [build guide](build.md#install-ltchiptool-for-image-inspection-and-serial-flashing). Local variables keep private paths and adapter identifiers out of this public document.
+| What do you need? | Start here | What you keep |
+| --- | --- | --- |
+| Preserve the current installation before flashing | [Complete flash](#back-up-the-complete-flash) | All 2 MiB, including the projector's settings and calibration |
+| Save the installed application for comparison | [App partition](#back-up-only-the-app-partition) | The raw application region only |
+| A full read fails at `0x0` | [Read from sector 1](#crc-failure-at-address-zero) | All but the first 4 KiB, with a different file offset |
+| Restore the community firmware | [Recovery guide](recovery.md) | A separate write procedure using another projector's image |
+
+**Tested on the project unit with ltchiptool 4.15.0.** The app read and the read from sector 1 completed with CRC checking at 115200 baud. The full read failed its first CRC check. The [case study](bootloader-reconstruction.md#when-the-first-sector-cannot-be-read-reliably) explains the limits of the resulting backup.
+
+**Before reading**, complete the [power and laser checks](#before-connecting-the-projector), [identify the port](#find-and-check-the-serial-port) and [check the wiring](#wiring). Connect the adapter over USB and power the projector from its original supply. If the reader waits at `Connecting`, follow the [CEN reset instructions](#cen-reset-for-the-first-flash). Leave CEN alone once the read starts.
+
+Run the setup below once in Bash on Linux. Keep the same terminal for the commands that follow. They use `PORT` from the port check and [ltchiptool](build.md#install-ltchiptool-for-image-inspection-and-serial-flashing) on your path.
 
 ```bash
 umask 077
@@ -108,30 +120,33 @@ mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
 ```
 
-All backup files can contain Wi-Fi credentials, API keys, calibration data and device identifiers. Keep files, logs and hashes outside the repository and do not publish them. Documentation of a procedure is not evidence that a particular run succeeded; acceptance requires the stated command result, log and checks.
+Keep the images, hashes and terminal output private. Flash contents can include Wi-Fi credentials, API keys and device identifiers. Run each read separately and check its result before continuing.
 
 ### Back up the complete flash
 
 **Procedure 1 - read-only.** This reads all 2,097,152 bytes from address zero, including the bootloader, app, OTA/download area and configuration. ROM and eFuses are not part of this flash read.
 
 ```bash
-file="$BACKUP_DIR/galaxy-evolve-full-$(date +%Y%m%d-%H%M%S).bin"
+full_file="$BACKUP_DIR/galaxy-evolve-full-$(date +%Y%m%d-%H%M%S).bin"
 ltchiptool flash read -c -B 115200 -b 115200 \
   -d "$PORT" \
-  -t 60 -s 0x0 -l 0x200000 bk7231n "$file" &&
-  test "$(stat -c %s "$file")" -eq 2097152 &&
-  sha256sum "$file"
+  -t 60 -s 0x0 -l 0x200000 bk7231n "$full_file" &&
+  test "$(stat -c %s "$full_file")" -eq 2097152 &&
+  sha256sum "$full_file"
 ```
 
-Require exit status 0, a read log covering the full range and exactly 2,097,152 bytes. The checksum is printed only after the read and size check succeed. A partial file is not a valid backup. `-B` sets the linking baud rate and `-b` sets the read baud rate; this procedure fixes both at 115200. When `Connecting` appears, use the CEN reset procedure below if needed.
+A completed read exits with status 0, covers the full range and prints the SHA-256 after checking the size. Save the hash with the read log. The hash lets you check the file again after copying it.
+
+For the documented Evolve bootloader you can also [check the RBL header and payload](bootloader-reconstruction.md#check-a-local-image). A failed check needs investigation before you use the image.
 
 ### CRC failure at address zero
 
-On the project unit, ltchiptool 4.15.0 with bk7231tools 2.1.2 repeatedly left a 28,672-byte file. The first CRC covers 32 KiB. The reader releases the eighth 4 KiB block only after that check passes. The file length therefore tells you where output stopped, not which byte failed. Treat the file as a diagnostic fragment.
+Keep the failed file separate. A 28,672-byte fragment can result from the first 32 KiB CRC check. The file length does not locate the faulty byte. [Interpret the error](troubleshooting.md#flash-read-fails-at-address-zero)
 
-- Keep `-c` enabled. With `-C`, even matching SHA-256 values establish repeatability only. An unknown bootloader CRC warning alone cannot diagnose a damaged chip.
-- If the failure repeats, preserve the original logs and compare a read starting at sector 1. In this case 500 retries and four controlled CEN cycles produced no verified first sector. Further retries under identical conditions have little diagnostic value.
-- The following read-only fallback uses the same private directory and port as procedure 1. **File offset zero maps to flash address `0x1000`. Never restore this partial file at address zero.**
+If the failure repeats, read from `0x1000` with CRC checking enabled. This preserves 2,093,056 bytes while you investigate the first sector.
+
+> [!WARNING]
+> File offset zero in this partial backup maps to flash address `0x1000`. Never write this file at address zero. Defer any firmware update that requires a complete backup until you can account for the missing sector.
 
 ```bash
 tail_file="$BACKUP_DIR/galaxy-evolve-from-0x1000-$(date +%Y%m%d-%H%M%S).bin"
@@ -141,22 +156,35 @@ ltchiptool flash read -c -B 115200 -b 115200 \
   sha256sum "$tail_file"
 ```
 
-The app begins at file offset `0x10000` in this partial read. Compare it with the independent app backup below. Keep the two original files unchanged. The [project-specific reconstruction](emulator-roadmap.md#own-device-full-dump) depended on independent checks against the lamp's own bootloader header. A matching model name alone is insufficient grounds to substitute bytes from another device.
+After a successful read, [save the app separately](#back-up-only-the-app-partition) and [compare the overlap](#compare-the-two-reads). Keep both originals unchanged.
 
 ### Back up only the app partition
 
-**Procedure 2 - read-only.** This saves the raw app partition without the bootloader. It starts at `0x11000` and reads `0x119000` bytes, exactly 1,150,976 bytes, ending at `0x12A000` where the OTA/download area begins. It is intentionally a subset of procedure 1. A successful app-partition read does not establish full-flash coverage.
+**Procedure 2 - read-only.** Save the raw app partition from `0x11000` up to the start of the OTA area at `0x12A000`. The bootloader and device settings are outside this range.
 
 ```bash
-file="$BACKUP_DIR/galaxy-evolve-app-$(date +%Y%m%d-%H%M%S).bin"
-ltchiptool flash read -c \
+app_file="$BACKUP_DIR/galaxy-evolve-app-$(date +%Y%m%d-%H%M%S).bin"
+ltchiptool flash read -c -B 115200 -b 115200 \
   -d "$PORT" \
-  -t 60 -s 0x11000 -l 0x119000 bk7231n "$file" &&
-  test "$(stat -c %s "$file")" -eq 1150976 &&
-  sha256sum "$file"
+  -t 60 -s 0x11000 -l 0x119000 bk7231n "$app_file" &&
+  test "$(stat -c %s "$app_file")" -eq 1150976 &&
+  sha256sum "$app_file"
 ```
 
 Require exit status 0 and exactly 1,150,976 bytes. The checksum is printed only after the read and size check succeed. This raw partition image is not a UF2 and not a complete flash backup; do not rename it or assume that it satisfies the emulator's separate input-format checks.
+
+### Compare the two reads
+
+Run this after the **sector 1** and **app** reads both succeed. The app starts at flash address `0x11000`. Subtracting the partial backup's start address of `0x1000` gives file offset `0x10000` (65,536 bytes).
+
+```bash
+test "$(stat -c %s "$tail_file")" -eq 2093056 &&
+  test "$(stat -c %s "$app_file")" -eq 1150976 &&
+  cmp -i 65536:0 -n 1150976 "$tail_file" "$app_file" &&
+  echo "App partition matches the partial backup."
+```
+
+Only the final message confirms a match. If it is missing, check both read logs and the two file sizes. A successful comparison covers the app partition. The first sector is outside both reads.
 
 ## Flash sequence
 
@@ -186,7 +214,9 @@ Require exit status 0 and exactly 1,150,976 bytes. The checksum is printed only 
 | `-c` | Enables ltchiptool's hash and CRC checks. |
 | `-t 60` | Allows 60 seconds to connect to the chip. Wi-Fi association after boot has its own timing. |
 
-ltchiptool selects the baud rate automatically. The UF2 supplies the target layout, so leave out raw offsets, a transfer length and a separate erase command.
+Leave baud rate selection to ltchiptool for this UF2 write. The UF2 supplies the target layout. The explicit 115200 baud settings and raw offsets above apply to reads.
+
+**Independent check on the project unit.** After the UART recovery, a fresh [app read](#back-up-only-the-app-partition) matched both regions written by the verified UF2. For your own build, use the offsets and lengths from that exact UF2. Compare each region at its flash offset minus `0x11000` in the app backup. A hash of the UF2 container cannot be compared directly with a hash of the raw partition.
 
 The writer normally starts the application after the transfer, with no manual reset required. Its verification covers the transfer. A complete independent flash readback and boot or Wi-Fi verification are separate checks.
 

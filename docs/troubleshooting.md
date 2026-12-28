@@ -6,6 +6,20 @@ Identify the ESPHome version used for the installed firmware. The build guide do
 
 For the verified scope and limits of emulator-assisted investigation, see [Emulator-assisted firmware diagnosis](emulator.md). Emulator results do not replace the physical checks in this guide.
 
+## Flash read fails at address zero
+
+Check the last line of the [UART backup](flash.md#uart-backup-procedures) output before deciding whether to retry.
+
+| Observation | What to check |
+| --- | --- |
+| `Unknown bootloader CRC` followed by a successful connection | The tool could not identify the bootloader by its checksum. Check whether the read itself succeeds. This warning alone does not establish a hardware fault. |
+| `No response received` before the read starts | Check the [port and connection](flash.md#if-a-step-fails). No sector has been verified yet. |
+| CRC mismatch at `0x0` with a 28,672-byte file | Keep the fragment for diagnosis. Check whether a [read starting at sector 1](flash.md#crc-failure-at-address-zero) succeeds. |
+| Both the full and partial reads fail | Check the adapter, power, wiring and reset sequence before drawing conclusions about the flash. |
+| Only the first sector fails repeatedly | Preserve the partial backup and [compare the app](flash.md#compare-the-two-reads). Record the tool version, address range and error before changing the setup. |
+
+Keep `-c` enabled. With `-C`, two matching hashes show that the files agree, but the reader has skipped device CRC verification. The [Evolve case study](bootloader-reconstruction.md) explains why repeated resets and a working normal boot cannot establish a valid first-sector read.
+
 ## Confirm the running firmware
 
 Check that the FRITZ!Box or other router reports the projector as **currently connected**, with an IP address. A saved device entry alone is insufficient. An encrypted ESPHome API device-info response can confirm the firmware version, build time and original hardware MAC independently of the router's cached entry.
