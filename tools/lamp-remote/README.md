@@ -1,27 +1,27 @@
 # Lamp Remote
 
-Hilfsapp fuer den Debian-Laptop (XFCE): pollt die BlissLights Evolve Lampe ueber die verschluesselte ESPHome Native API (TCP 6053, 32-Byte-Key) und zeigt Entities nahezu in Echtzeit im lokalen Browser an; inklusive Fernbedienung (Licht/Laser/Motor/Switches, Helligkeit, Motor-Speed).
+Helper app for a Linux desktop (developed on Debian/XFCE): polls the BlissLights Evolve lamp over the encrypted ESPHome Native API (TCP 6053, 32-byte key) and shows its entities near-real-time in the local browser; including remote control (light/laser/motor/switches, brightness, motor speed).
 
-Konzept und Eckdaten: [docs/lamp-remote/README.md](../../docs/lamp-remote/README.md)
+Concept and decisions: [docs/lamp-remote/README.md](../../docs/lamp-remote/README.md)
 
-## Erstinstallation
+## First-time setup
 
 ```bash
 cd tools/lamp-remote
-python3 -m venv .venv        # optional; start.sh verwendet einen vorhandenen .venv automatisch
+python3 -m venv .venv        # optional; start.sh picks up an existing .venv automatically
 . .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Config anlegen: `config.local.yaml` neben `app.py` (git-ignored, landet nie im Repo):
+Create the config: `config.local.yaml` next to `app.py` (git-ignored, never lands in the repo):
 
 ```yaml
 lamp:
-  host: 192.168.x.x          # IP der Lampe im WLAN
+  host: 192.168.x.x          # lamp IP on the WLAN
   port: 6053
-  api_key: "<32-Byte-Key, base64 - Wert aus api.encryption.key der ESPHome-YAML>"
+  api_key: "<32-byte key, base64 - value of api.encryption.key in the ESPHome YAML>"
 ui:
-  host: 127.0.0.1            # Web-UI nur lokal
+  host: 127.0.0.1            # bind web UI locally only
   port: 8080
   poll_ms: 500
 ```
@@ -29,10 +29,10 @@ ui:
 ## Start / Stop
 
 ```bash
-./start.sh   # Preflight (python3 + Pakete), startet app.py im Hintergrund, PID in lamp-remote.pid
-./stop.sh    # stoppt ueber die PID-Datei
+./start.sh   # preflight (python3 + packages), starts app.py in the background, PID in lamp-remote.pid
+./stop.sh    # stops via the PID file
 ```
 
-Danach im Browser oeffnen: `http://127.0.0.1:8080` (Port siehe `ui.port`). Log: `lamp-remote.log`.
+Then open the browser at `http://127.0.0.1:8080` (port per `ui.port`). Log: `lamp-remote.log`.
 
-Die App startet nur bei korrekter `config.local.yaml` und bricht sonst mit klarer Fehlermeldung ab (siehe `lamp-remote.log`). Nichts ist hartcodiert; die App ist portabel und laeuft aus jedem Arbeitsverzeichnis.
+The app starts only with a valid `config.local.yaml` and otherwise aborts with a clear error message (see `lamp-remote.log`). Nothing is hardcoded; the app is portable and starts from any working directory.

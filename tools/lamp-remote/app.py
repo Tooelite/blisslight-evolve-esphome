@@ -1,29 +1,29 @@
 #!/usr/bin/env python3
 """
-Lamp Remote - Hilfsapp fuer den Debian-Laptop (XFCE).
+Lamp Remote - helper app for the Debian laptop (XFCE).
 
-Pollt die Lampe (ESPHome Native API, verschluesselt, TCP 6053) per API-Key und
-zeigt Entities nahezu in Echtzeit im Browser an (localhost). Dazu Fernbedienung:
-Licht/Laser/Motor/Switches schalten, Helligkeit und Motor-Speed stellen.
+Polls the lamp (ESPHome Native API, encrypted, TCP 6053) with the API key and
+shows entities near-real-time in the browser (localhost). Plus remote control:
+switch light/laser/motor/switches, set brightness and motor speed.
 
-Config: config.local.yaml neben dieser Datei (git-ignored, nie committen).
-Die App ist portabel: Config wird relativ zu dieser Datei aufgeloest.
+Config: config.local.yaml next to this file (git-ignored, never commit it).
+The app is portable: the config is resolved relative to this file.
 
     lamp:
       host: 192.168.x.x
       port: 6053
-      api_key: "<32-Byte-Key base64 aus api.encryption.key>"
+      api_key: "<32-byte key, base64, from api.encryption.key>"
     ui:
       host: 127.0.0.1
       port: 8080
       poll_ms: 500
 
 Start: ./start.sh  (stop: ./stop.sh)  Browser: http://127.0.0.1:8080
-Startet nur bei korrekter Config, sonst Abbruch mit Fehlermeldung.
+Starts only with a valid config, otherwise aborts with an error message.
 
-Verhalten angelehnt an die Android-App (Bliss Lite): Reconnect mit Backoff
-1 s -> 16 s (Reset nach stabiler Verbindung), Keepalive alle 20 s,
-Connect-Timeout 5 s, Entities nach Funktion gruppiert, Command-Feedback.
+Behavior modeled on the Android app (Bliss Lite): reconnect with backoff
+1 s -> 16 s (reset after a stable connection), keepalive every 20 s,
+connect timeout 5 s, entities grouped by function, command feedback.
 """
 
 import asyncio
@@ -47,12 +47,12 @@ LISTEN_PORT = int(_cfg.get("ui", {}).get("port", 8080))
 POLL_MS = int(_cfg.get("ui", {}).get("poll_ms", 500))
 
 if len(base64.b64decode(API_KEY)) != 32:
-    raise SystemExit("lamp.api_key muss base64-kodiert 32 Bytes sein (ESPHome api.encryption.key)")
+    raise SystemExit("lamp.api_key must be base64-encoded 32 bytes (ESPHome api.encryption.key)")
 
-# Reconnect-Verhalten wie in der Android-App (LampViewModel.scheduleReconnect)
+# Reconnect behavior like in the Android app (LampViewModel.scheduleReconnect)
 BACKOFF_START_S = 1.0
 BACKOFF_MAX_S = 16.0
-PING_S = 20.0          # Keepalive-Intervall
+PING_S = 20.0          # keepalive interval
 CONNECT_TIMEOUT_S = 5.0
 
 _lock = threading.Lock()
@@ -61,7 +61,7 @@ _device = {}
 _conn = {"status": "connecting", "detail": "", "next_retry_in": None, "since": None}
 _last_command = {"service": None, "entity_id": None, "ok": None, "error": None, "ts": None}
 
-# erwartete object_ids pro Funktion (Android-App: LampEntities)
+# expected object_ids per function (Android app: LampEntities)
 EXPECTED = {
     "nebula": {"rgb_light", "rgbw_light"},
     "laser": {"laser", "star_laser"},
@@ -126,9 +126,9 @@ async def api_loop():
                 for e in lst:
                     _store(e)
                 _conn.update(status="connected", detail="", next_retry_in=None, since=time.time())
-            delay = BACKOFF_START_S  # nach stabiler Verbindung Reset
+            delay = BACKOFF_START_S  # reset after a stable connection
             client.subscribe_states(lambda st: _store(st))
-            while True:  # Keepalive: tote Verbindungen fallen beim naechsten Call auf
+            while True:  # keepalive: dead connections are detected at the next call
                 await asyncio.sleep(PING_S)
                 await asyncio.wait_for(client.device_info(), CONNECT_TIMEOUT_S)
         except Exception as exc:
@@ -144,7 +144,7 @@ threading.Thread(target=lambda: asyncio.run(api_loop()), daemon=True).start()
 app = Flask(__name__)
 
 INDEX_HTML = """<!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <title>Lamp Remote</title>
@@ -170,23 +170,23 @@ INDEX_HTML = """<!doctype html>
 <div id="cards"></div>
 <script>
 const fmt = s => (s===undefined||s===null)?"-":s;
-const groupTitles = {button:'Kabel-Button', nebula:'Nebel', laser:'Laser', motor:'Motor', light:'Lichter', fan:'Lüfter', switch:'Switches', other:'Sonstiges'};
+const groupTitles = {button:'Cable button', nebula:'Nebula', laser:'Laser', motor:'Motor', light:'Lights', fan:'Fan', switch:'Switches', other:'Other'};
 const groupOrder = ['button','nebula','laser','motor','light','fan','switch','other'];
 async function refresh(){
   const r = await fetch('/api/state'); const d = await r.json();
   const c = d.conn;
   const el = document.getElementById('conn');
-  if(c.status==='connected'){el.className='ok';el.textContent='● verbunden';}
-  else if(c.status==='connecting'){el.className='warn';el.textContent='● verbinde…';}
+  if(c.status==='connected'){el.className='ok';el.textContent='● connected';}
+  else if(c.status==='connecting'){el.className='warn';el.textContent='● connecting…';}
   else {el.className='bad';el.textContent='○ reconnect in '+fmt(c.next_retry_in)+' s ('+fmt(c.detail)+')';}
   document.getElementById('dev').textContent = d.device.name
-    ? `${d.device.name} · ESPHome ${d.device.esphome_version||'?'} · MAC ${d.device.mac||'?'} · letzte State-Aktualisierung ${d.last_update||'-'}`
-    : 'keine Verbindung';
+    ? `${d.device.name} · ESPHome ${d.device.esphome_version||'?'} · MAC ${d.device.mac||'?'} · last state update ${d.last_update||'-'}`
+    : 'no connection';
   const fb = document.getElementById('feedback');
   if(d.last_command && d.last_command.service){
     const lc = d.last_command;
     fb.className = lc.ok ? 'ok' : 'bad';
-    fb.textContent = `${lc.ts} ${lc.service} → ${lc.entity_id}: ${lc.ok?'OK':('FEHLER: '+lc.error)}`;
+    fb.textContent = `${lc.ts} ${lc.service} → ${lc.entity_id}: ${lc.ok?'OK':('ERROR: '+lc.error)}`;
   }
   const host = document.getElementById('cards'); host.innerHTML='';
   const groups = {};
@@ -199,19 +199,19 @@ async function refresh(){
       const on = e.state==='on' || e.state===true || e.state==='ON';
       let html = `<div class="row"><b>${e.name}</b><span>${fmt(e.state)} <span class="muted">(${e.object_id||e.type})</span></span></div>`;
       if(g==='button'){
-        html = `<div class="row"><b>${e.name}</b><span style="font-size:1.3em">${on?'⬤ gedrückt':'○ losgelassen'}</span></div>`;
+        html = `<div class="row"><b>${e.name}</b><span style="font-size:1.3em">${on?'⬤ pressed':'○ released'}</span></div>`;
       } else if(e.type==='light'){
         const bri = Math.round((e.attrs.brightness??255)/255*100);
-        html += `<div class="row"><span class="muted">Helligkeit ${on?bri:0}%</span>
+        html += `<div class="row"><span class="muted">Brightness ${on?bri:0}%</span>
           <span><input type="range" min="1" max="100" value="${on?bri:100}" onchange="cmd('${id}','light.turn_on',{brightness:Math.round(this.value/100*255)})">
-          <button class="${on?'':'off'}" onclick="cmd('${id}','light.${on?'turn_off':'turn_on'}')">${on?'Aus':'An'}</button></span></div>`;
+          <button class="${on?'':'off'}" onclick="cmd('${id}','light.${on?'turn_off':'turn_on'}')">${on?'Off':'On'}</button></span></div>`;
       } else if(e.type==='fan'){
         const sp = e.attrs.percentage ?? (on?50:0);
         html += `<div class="row"><span class="muted">Speed ${fmt(sp)}%</span>
           <span><input type="range" min="0" max="100" value="${sp}" onchange="cmd('${id}','fan.set_speed',{speed:this.value})">
-          <button class="${on?'':'off'}" onclick="cmd('${id}','fan.${on?'turn_off':'turn_on'}')">${on?'Aus':'An'}</button></span></div>`;
+          <button class="${on?'':'off'}" onclick="cmd('${id}','fan.${on?'turn_off':'turn_on'}')">${on?'Off':'On'}</button></span></div>`;
       } else if(e.type==='switch'){
-        html += `<div class="row"><span></span><button class="${on?'':'off'}" onclick="cmd('${id}','switch.${on?'turn_off':'turn_on'}')">${on?'Aus':'An'}</button></div>`;
+        html += `<div class="row"><span></span><button class="${on?'':'off'}" onclick="cmd('${id}','switch.${on?'turn_off':'turn_on'}')">${on?'Off':'On'}</button></div>`;
       }
       card.innerHTML = html; host.appendChild(card);
     }
@@ -280,5 +280,5 @@ def api_command():
 
 
 if __name__ == "__main__":
-    print(f"Lamp Remote: http://{LISTEN_HOST}:{LISTEN_PORT}  (Lampe: {LAMP_HOST}:{LAMP_PORT})")
+    print(f"Lamp Remote: http://{LISTEN_HOST}:{LISTEN_PORT}  (lamp: {LAMP_HOST}:{LAMP_PORT})")
     app.run(host=LISTEN_HOST, port=LISTEN_PORT, debug=False)

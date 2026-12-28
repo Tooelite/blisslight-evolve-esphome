@@ -1,86 +1,77 @@
-# Lamp Remote (Konzept)
+# Lamp Remote (concept)
 
-Hilfsapp fuer den Debian-Laptop: pollt die Lampe staendig ueber die verschluesselte ESPHome Native API (TCP 6053, 32-Byte-Key) und zeigt Entities nahezu in Echtzeit im Browser an (localhost). Zusaetzlich Fernbedienung: Licht/Laser/Motor/Switches schalten, Helligkeit und Motor-Speed stellen.
+Helper app for a Linux desktop (developed on Debian/XFCE): polls the lamp over the encrypted ESPHome Native API (TCP 6053, 32-byte key) and shows its entities near-real-time in a local browser. Additionally remote control: switch light/laser/motor/switches, set brightness and motor speed.
 
-## Warum
+## Why
 
-- Schnelles Lagebild der Lampe ohne Home Assistant und ohne die Android-App (z. B. fuer Diagnose, Entwicklung, USB-C-Button-Untersuchung).
-- Direkte Service-Calls zum Testen von Entities waehrend der Firmware-Entwicklung (z. B. Button-Reaktion live verfolgen).
+- Quick status view of the lamp without Home Assistant and without the Android app (e.g. for diagnostics, development, the USB-C button investigation).
+- Direct service calls to test entities during firmware development (e.g. watch button reactions live).
 
-## Architektur (Skizze)
+## Architecture (sketch)
 
-- Python 3 auf dem Debian-Laptop, Pakete: `aioesphomeapi`, `flask`, `pyyaml`.
-- Hintergrund-Thread: `APIClient(host, port, noise_psk=api_key)`, `connect()`, `device_info()`, `list_entities()`, `subscribe_states()`; Reconnect mit Backoff.
-- Webserver auf `127.0.0.1` nur lokal: `GET /api/state` (Snapshot aller Entities, UI pollt alle 500 ms), `POST /api/command` (ESPHome-Service-Call, z. B. `light.turn_on` mit `brightness`, `fan.set_speed`).
-- Config `config.local.yaml` neben der App (git-ignored, nie im Repo), per `Path(__file__).parent` aufgeloest, damit die App aus jedem Verzeichnis startet. Keys: `lamp.host`, `lamp.port`, `lamp.api_key` (base64, 32 Bytes; wird beim Start validiert), `ui.host`, `ui.port`, `ui.poll_ms`. Keine Werte sind hartcodiert.
+- Python 3 on the desktop, packages: `aioesphomeapi`, `flask`, `pyyaml`.
+- Background thread: `APIClient(host, port, noise_psk=api_key)`, `connect()`, `device_info()`, `list_entities()`, `subscribe_states()`; reconnect with backoff.
+- Web server bound to `127.0.0.1` only: `GET /api/state` (snapshot of all entities, UI polls every 500 ms), `POST /api/command` (ESPHome service call, e.g. `light.turn_on` with `brightness`, `fan.set_speed`).
+- Config `config.local.yaml` next to the app (git-ignored, never committed), resolved via `Path(__file__).parent` so the app starts from any working directory. Keys: `lamp.host`, `lamp.port`, `lamp.api_key` (base64, 32 bytes; validated at startup), `ui.host`, `ui.port`, `ui.poll_ms`. Nothing is hardcoded.
 
-## Sicherheit
+## Security
 
-- API-Key liegt ausschliesslich in der lokalen, git-ignored Config-Datei; wird nie geloggt.
-- Web-UI bindet nur an `127.0.0.1` (konfigurierbar, Default lokal); kein Zugriff aus dem Netz.
-- Keine Credentials in Logs oder im Repo.
+- The API key lives only in the local, git-ignored config file; it is never logged.
+- The web UI binds to `127.0.0.1` only (configurable, default local); no access from the network.
+- No credentials in logs or in the repo.
 
-## Offene Punkte / Ausblick
+## Decisions (2026-12-29)
 
-- Mehrere Lampen (Evolve + spaeter SK20) ueber ein Config-Profil waehlbar.
-- Entitaeten gruppieren/benennen je Modell (Evolve: Star Light/Star Laser/Star Motor; SK20: SK20 Light/Laser/Motor).
-- Button-Events live loggen (hilfreich fuer die USB-C-Button-Untersuchung in der [Emulator-Roadmap](evolve/emulator-roadmap.md)).
-- Optional: read-only Modus (nur Anzeige, keine Service-Calls).
-
-
-## Eckdaten (Interview 2026-12-29)
-
-Zielgeraet: Debian-Desktop mit XFCE.
-
-| Eckdatum | Festlegung |
+| Topic | Decision |
 | --- | --- |
-| Start | manuell per Terminal oder Desktop-Icon (kein Autostart, kein Kiosk) |
-| Anzeige | normales Browser-Fenster auf dem XFCE-Desktop, kein Vollbild |
-| Zielgeraet | erst eine Lampe (Evolve, fester Host in der Config); Mehrere Lampen spaeter |
-| Umfang | Fernbedienung aktiv: Live-Anzeige plus Schalten (Licht/Laser/Motor/Switches, Helligkeit, Speed) |
-| API-Zugriff | ESPHome Native API, TCP 6053, 32-Byte-Key als `noise_psk` |
-| Netz | Web-UI bindet nur `127.0.0.1`, kein externer Zugriff |
-| Config | YAML-Datei (`config.local.yaml`) neben der App, git-ignored; nichts hartcodiert |
-| Portabilitaet | App laeuft aus jedem Arbeitsverzeichnis (Config-Pfad wird relativ zur App aufgeloest) |
-| Desktop-Starter/Icons | spaeter, bewusst noch nicht Teil des Konzepts |
+| Target device | Debian desktop with XFCE |
+| Start | manual via terminal or desktop icon (no autostart, no kiosk) |
+| Display | normal browser window on the XFCE desktop, no fullscreen |
+| Scope | one lamp first (Evolve, fixed host in the config); multiple lamps later |
+| Features | active remote control: live view plus switching (light/laser/motor/switches, brightness, speed) |
+| API access | ESPHome Native API, TCP 6053, 32-byte key as `noise_psk` |
+| Network | web UI binds `127.0.0.1` only, no external access |
+| Config | YAML file (`config.local.yaml`) next to the app, git-ignored; nothing hardcoded |
+| Portability | app runs from any working directory (config path resolved relative to the app) |
+| Desktop starter/icons | later, deliberately not part of the concept yet |
 
-## Bedienung
+## Behavior derived from the Android app (Bliss Lite)
 
-- Start/Stop ueber zwei kleine Shell-Skripte neben der App: `./start.sh` startet `app.py` im Hintergrund (PID in `lamp-remote.pid`), `./stop.sh` stoppt ueber die PID-Datei. Beide sind aus jedem Verzeichnis aufrufbar. Keine manuellen Befehle noetig; Desktop-Icon/Starter ist als spaeterer Schritt vorgesehen.
-- Kein Overengineering beim Start: startet die App nur, wenn `config.local.yaml` korrekt ist, sonst bricht sie mit klarer Fehlermeldung ab. Keine zusaetzlichen Filesystem- oder Umgebungschecks in den Skripten.
-- Webserver/Anzeige: Flask (kein zusaetzliches UI-Framework, vanilla JS mit `fetch()`-Polling als einzigem "AJAX"), bindet nur `127.0.0.1`, Default-Port `ui.port: 8080` (in der YAML aenderbar). Browser oeffnet `http://127.0.0.1:<ui.port>`; kein Autostart des Browsers, kein Kiosk.
-- Preflight im `start.sh` (portabler Start): prueft `python3` und die Pakete `aioesphomeapi`, `flask`, `pyyaml`; ein vorhandener `.venv` neben der App wird automatisch verwendet. Sonst klare Fehlermeldung und Abbruch - die App startet nur bei korrekter `config.local.yaml`.
+Source: [Tooelite/blisslight-evolve-esphome-android](https://github.com/Tooelite/blisslight-evolve-esphome-android) (`EspHomeLink.kt`, `EspHomeSession.kt`, `LampViewModel.kt`, `LampEntities.kt`, `LampUiState.kt`). Only the points relevant for Lamp Remote, with restraint (no overengineering):
 
-## Ableitungen aus der Android-App (Bliss Lite) - Verhalten und Aufteilung
+### Reconnect behavior (adopted)
 
-Quelle: [Tooelite/blisslight-evolve-esphome-android](https://github.com/Tooelite/blisslight-evolve-esphome-android) (`EspHomeLink.kt`, `EspHomeSession.kt`, `LampViewModel.kt`, `LampEntities.kt`, `LampUiState.kt`). Nur die fuer Lamp Remote relevanten Punkte, mit Augenmass (kein Overengineering):
+- Exponential backoff: start 1 s, doubling, cap at 16 s; reset to 1 s after a stable connection (`scheduleReconnect()` in LampViewModel).
+- Keepalive: ping every 20 s over the open session (`EspHomeLink.observe`), so dead connections are detected.
+- Connect timeout: 5 s.
+- Status distinction in the UI: connected / connecting / reconnecting (with current backoff) instead of only binary.
 
-### Reconnect-Verhalten (uebernommen)
+### Presentation (adopted)
 
-- Exponentieller Backoff: Start 1 s, verdoppeln, Deckel bei 16 s; nach 30 s stabiler Verbindung Reset auf 1 s (`scheduleReconnect()` im LampViewModel).
-- Keepalive: Ping alle 20 s ueber die offene Session (`EspHomeLink.observe`), damit tote Verbindungen erkannt werden.
-- Connect-Timeouts: 5 s API-Connect, 12 s Session-Open (Socket-Call).
-- Statusunterscheidung im UI: connected / connecting / reconnecting (mit aktuellem Backoff) statt nur binär; die Android-App kennt u. a. VERIFICATION_REQUIRED und DIFFERENT_DEVICE.
+- Group entities by function, not as a raw list: output mapping NEBULA / LASER / MOTOR with expected object-ids (`rgb_light`, `star_laser`, `star_motor`; label = display name).
+- Cable button as its own prominent status (pressed/released) - directly usable for the USB-C button investigation in the [emulator roadmap](evolve/emulator-roadmap.md).
+- Command feedback in the UI (success/failure of a service call visible), not fire-and-forget.
+- Device identity (name, ESPHome version, MAC from `device_info`) to confirm the right lamp was reached.
 
-### Darstellung / Aufteilung (uebernommen)
+### Deliberately not adopted
 
-- Entities nach Funktion gruppieren, nicht als Roh-Liste: Output-Mapping NEBULA / LASER / MOTOR mit erwarteten object-ids (`rgb_light`, `star_laser`, `star_motor`; Label = Anzeigename).
-- Kabel-Button als eigener Status (pressed/released) prominent anzeigen - direkt nutzbar fuer die USB-C-Button-Untersuchung in der [Emulator-Roadmap](evolve/emulator-roadmap.md).
-- Command-Feedback in der UI (Erfolg/Fehler eines Service-Calls sichtbar), nicht fire-and-forget.
-- Geraete-Identitaet anzeigen (Name, ESPHome-Version, MAC aus `device_info`) zur Kontrolle, dass man die richtige Lampe erwischt.
+- mDNS discovery, scenes, timers, demo mode, identity flow with "forget device" - Lamp Remote has a fixed host + key from the config.
+- FLAG_SECURE equivalent (Android screenshot protection) - not meaningful in a local browser.
 
-### Bewusst nicht uebernommen
+## Scope / non-goals
 
-- mDNS-Discovery, Szenen, Timer, Demo-Modus, Identitaets-Flow mit "Geraet vergessen" - Lamp Remote hat einen festen Host + Key aus der Config.
-- FLAG_SECURE-Aequivalent (Android-Screenshot-Schutz) - im lokalen Browser nicht sinnvoll.
+- Not a replacement for the Android app (Bliss Lite) or Home Assistant; a pure developer/diagnostic tool.
+- No changes to the lamp firmware; the app uses only the public ESPHome Native API.
 
 ## Code
 
-Die Umsetzung liegt in [`tools/lamp-remote/`](../../tools/lamp-remote/) im selben Repo: `app.py` (Flask + `aioesphomeapi`; Hintergrund-Thread pollt die ESPHome Native API mit Reconnect-Backoff und Keepalive), `start.sh`/`stop.sh`, `requirements.txt` und ein eigenes README mit Erstinstallation und Bedienung. Config ausschliesslich lokal in `config.local.yaml` (git-ignored), nichts hartcodiert; die App ist portabel und aus jedem Verzeichnis startbar.
+The implementation lives in [`tools/lamp-remote/`](../../tools/lamp-remote/) in this repo: `app.py` (Flask + `aioesphomeapi`; background thread polls the ESPHome Native API with reconnect backoff and keepalive), `start.sh`/`stop.sh`, `requirements.txt`, and its own README with first-time setup and usage. Config only local in `config.local.yaml` (git-ignored), nothing hardcoded; the app is portable and starts from any directory.
 
-## Abgrenzung
+## Open points / outlook
 
-- Kein Ersatz fuer die Android-App (Bliss Lite) und fuer Home Assistant; reines Entwickler-/Diagnose-Werkzeug.
-- Keine Aenderung an der Lampen-Firmware; die App nutzt ausschliesslich die oeffentliche ESPHome Native API.
+- Multiple lamps (Evolve + later SK20) selectable via a config profile.
+- Group/label entities per model (Evolve: Star Light/Star Laser/Star Motor; SK20: SK20 Light/Laser/Motor).
+- Log button events live (helpful for the USB-C button investigation in the [emulator roadmap](evolve/emulator-roadmap.md)).
+- Optional: read-only mode (display only, no service calls).
 
-[Evolve Uebersicht](evolve/overview.md) · [Emulator](evolve/emulator.md) · [Emulator-Roadmap](evolve/emulator-roadmap.md)
+[Evolve overview](evolve/overview.md) · [Emulator](evolve/emulator.md) · [Emulator roadmap](evolve/emulator-roadmap.md)
