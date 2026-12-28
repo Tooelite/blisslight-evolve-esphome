@@ -16,7 +16,7 @@ The Evolve configuration covers model **`SKY-EVOLVE-B-RCWB`** with a **Tuya CBU 
 - Restore original Evolve firmware from a complete raw flash image. [Recovery guide](recovery.md) · [Firmware archive](../../firmware/recovery/README.md)
 - Review firmware changes by version. [Changelog](../../CHANGELOG.md)
 
-## Firmware diagnostics
+## Emulator and firmware diagnostics
 
 - Inspect the BK7231N application in the emulator before changing firmware or wiring. [Emulator guide](emulator.md) · [Setup](emulator-setup.md) · [Roadmap](emulator-roadmap.md)
 

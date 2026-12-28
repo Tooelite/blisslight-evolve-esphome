@@ -19,7 +19,7 @@ An independent ESPHome firmware project for local control of star projectors.
 
 | Model | Hardware | What is available |
 | --- | --- | --- |
-| [BlissLights Sky Lite Evolve](docs/evolve/overview.md) | `SKY-EVOLVE-B-RCWB`, Tuya CBU / BK7231N | Firmware configuration, installation and recovery guides |
+| [BlissLights Sky Lite Evolve](docs/evolve/overview.md) | `SKY-EVOLVE-B-RCWB`, Tuya CBU / BK7231N | Firmware configuration, installation, recovery and emulator-based diagnostic guides |
 | [Nigecue SK20](docs/sk20/overview.md) | `ST60_Control_Board_V2.4`, Tuya CB3S / BK7231N | Hardware identification |
 
 <img src="images/star-projectors-banner.jpg" alt="BlissLights Sky Lite Evolve and Nigecue SK20 projecting a starfield" width="680">
