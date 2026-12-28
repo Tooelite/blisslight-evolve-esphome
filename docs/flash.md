@@ -125,7 +125,23 @@ ltchiptool flash read -c -B 115200 -b 115200 \
 
 Require exit status 0, a read log covering the full range and exactly 2,097,152 bytes. The checksum is printed only after the read and size check succeed. A partial file is not a valid backup. `-B` sets the linking baud rate and `-b` sets the read baud rate; this procedure fixes both at 115200. When `Connecting` appears, use the CEN reset procedure below if needed.
 
-If the full read fails with a CRC error, do not use the output as a backup. For diagnosis only, two complete reads can be performed with `-C` instead of `-c`. Matching SHA-256 values show only that the reads agree; hash/CRC checking is disabled and does not prove that the data is correct. Keep diagnostic files, logs and hashes private.
+### CRC failure at address zero
+
+On the project unit, ltchiptool 4.15.0 with bk7231tools 2.1.2 repeatedly left a 28,672-byte file. The first CRC covers 32 KiB. The reader releases the eighth 4 KiB block only after that check passes. The file length therefore tells you where output stopped, not which byte failed. Treat the file as a diagnostic fragment.
+
+- Keep `-c` enabled. With `-C`, even matching SHA-256 values establish repeatability only. An unknown bootloader CRC warning alone cannot diagnose a damaged chip.
+- If the failure repeats, preserve the original logs and compare a read starting at sector 1. In this case 500 retries and four controlled CEN cycles produced no verified first sector. Further retries under identical conditions have little diagnostic value.
+- The following read-only fallback uses the same private directory and port as procedure 1. **File offset zero maps to flash address `0x1000`. Never restore this partial file at address zero.**
+
+```bash
+tail_file="$BACKUP_DIR/galaxy-evolve-from-0x1000-$(date +%Y%m%d-%H%M%S).bin"
+ltchiptool flash read -c -B 115200 -b 115200 \
+  -d "$PORT" -t 60 -s 0x1000 -l 0x1FF000 bk7231n "$tail_file" &&
+  test "$(stat -c %s "$tail_file")" -eq 2093056 &&
+  sha256sum "$tail_file"
+```
+
+The app begins at file offset `0x10000` in this partial read. Compare it with the independent app backup below. Keep the two original files unchanged. The [project-specific reconstruction](emulator-roadmap.md#own-device-full-dump) depended on independent checks against the lamp's own bootloader header. A matching model name alone is insufficient grounds to substitute bytes from another device.
 
 ### Back up only the app partition
 
