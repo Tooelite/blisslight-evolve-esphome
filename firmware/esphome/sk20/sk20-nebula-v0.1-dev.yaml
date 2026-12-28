@@ -1,0 +1,130 @@
+# Nigecue SK20 / Tuya CB3S (BK7231N) - PLACEHOLDER TEMPLATE, NOT FLASHABLE.
+# Modelled on M4GNV5/esphome-SK20-Nebula-Light (WB3S/BK7231T variant) and the
+# Evolve template conventions. Pin assignments and button polarity are taken
+# from the WB3S configuration and are UNVALIDATED for the CB3S revision
+# (ST60_Control_Board_V2.4): verify every pin on the hardware before use.
+# PUBLIC TEMPLATE: copy to the ignored .local.yaml and replace all INSERT_* values.
+# Do not compile or flash this placeholder template. See docs/sk20/flash.md.
+esphome:
+  name: sk20-nebula-lamp-01
+  build_path: build/sk20-nebula-lamp-v0.1-dev
+  friendly_name: SK20 Nebula 01
+
+bk72xx:
+  board: cb3s
+
+logger:
+  level: NONE
+  boot_log_level: NONE
+  baud_rate: 0
+
+# Encrypted native API (32-byte base64 key) - required by the Android app (Bliss Lite),
+# which needs ESPHome Native API >= 1.20 on TCP 6053.
+api:
+  encryption:
+    key: "INSERT_API_KEY_BASE64_HERE"
+
+ota:
+  - platform: esphome
+    password: "INSERT_OTA_PASSWORD_HERE"
+
+wifi:
+  hidden: true
+  ssid: "INSERT_WIFI_SSID_HERE"
+  password: "INSERT_WIFI_PASSWORD_HERE"
+  ap:
+    ssid: SK20-Nebula
+    password: "INSERT_FALLBACK_AP_PASSWORD_HERE"
+
+captive_portal:
+
+text_sensor:
+  - platform: libretiny
+    version:
+      name: LibreTiny Version
+
+# Entity structure adopted from M4GNV5/esphome-SK20-Nebula-Light.
+# PWM pins below are the WB3S mapping (motor P6, laser P8, RGB P9/P24/P26,
+# button P14, button LEDs P1/P7) and are UNVALIDATED on CB3S.
+output:
+  - platform: libretiny_pwm
+    id: red
+    pin: P9
+    inverted: true
+  - platform: libretiny_pwm
+    id: green
+    pin: P24
+    inverted: true
+  - platform: libretiny_pwm
+    id: blue
+    pin: P26
+    inverted: true
+  - platform: libretiny_pwm
+    id: laser_pwm
+    pin: P8
+    inverted: true
+  - platform: libretiny_pwm
+    id: motor_pwm
+    pin: P6
+    min_power: 15%
+  - platform: gpio
+    id: button_led0_gpio
+    pin: P1
+    inverted: true
+  - platform: libretiny_pwm
+    id: button_led1_pwm
+    pin: P7
+    inverted: true
+
+light:
+  - platform: rgb
+    id: rgb_light
+    name: SK20 Light
+    red: red
+    green: green
+    blue: blue
+    restore_mode: ALWAYS_OFF
+  - platform: monochromatic
+    id: laser
+    name: SK20 Laser
+    output: laser_pwm
+    restore_mode: ALWAYS_OFF
+  - platform: status_led
+    id: button_led0
+    name: SK20 Button Status LED
+    output: button_led0_gpio
+    restore_mode: ALWAYS_OFF
+    internal: true
+  - platform: monochromatic
+    id: button_led1
+    name: SK20 Button LED1
+    output: button_led1_pwm
+    restore_mode: ALWAYS_OFF
+
+fan:
+  platform: speed
+  id: motor
+  name: SK20 Motor
+  output: motor_pwm
+  restore_mode: ALWAYS_OFF
+
+# Button polarity below (P14, INPUT_PULLDOWN_16, inverted: true) is the WB3S
+# configuration and contradicts the Evolve reference (inverted: false); UNVALIDATED.
+binary_sensor:
+  - platform: gpio
+    id: sk20_button
+    name: SK20 Button
+    pin:
+      number: P14
+      mode: INPUT_PULLDOWN_16
+      inverted: true
+    on_click:
+      then:
+        - light.toggle: rgb_light
+    on_multi_click:
+      - timing:
+          - ON for at least 1s
+        then:
+          - fan.turn_off: motor
+          - light.turn_off: laser
+          - light.turn_off: rgb_light

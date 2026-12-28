@@ -1,6 +1,6 @@
 # Nigecue SK20 ESPHome configuration
 
-This directory is reserved for the model-specific YAML for the **Nigecue SK20 with a Tuya CB3S / BK7231N**. It currently contains the [hardware reference](../../../docs/sk20/overview.md).
+This directory is reserved for the model-specific YAML for the **Nigecue SK20 with a Tuya CB3S / BK7231N**. It contains the [hardware reference](../../../docs/sk20/overview.md), the [placeholder template](sk20-nebula-v0.1-dev.yaml) (not flashable; pins unvalidated for CB3S) and the [flash guide](../../../docs/sk20/flash.md) covering CloudCutter and UART as equal options.
 
 The [Evolve YAML](../galaxy-evolve-v0.3-dev.yaml) targets the BlissLights Evolve with a Tuya CBU.
 
