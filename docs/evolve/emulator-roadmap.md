@@ -294,4 +294,36 @@ Target question: why is the cable button non-functional under ESPHome on this la
 
 **Emulator limit:** the emulator simulates only the CBU chip, never the USB-C power cable. It can validate firmware behavior for an already known signal (phase D), but it can never locate the button signal - only the real lamp with the original cable (phases A/B, and phase E for verification) can show where the button signal is actually measured.
 
-**Gate:** no YAML, pin or pull-up/pull-down change may be made from emulator results or forum findings alone. Phases A/B are prerequisites for any hardware conclusion; phase C can proceed in parallel from the image and docs.
+**Gate:** no YAML, pin or pull-up/pull-down change may be made from emulator results or forum findings alone.
+
+### Phase E preparation (proposal, not yet authorized)
+
+Diagnostic build for the real lamp: register every free candidate GPIO as an internal binary_sensor, so Lamp Remote (full raw dump plus button event log) can watch all pins at once while the cable button is pressed.
+
+| Candidate pin | Note |
+| --- | --- |
+| GPIO14 | current firmware hypothesis (`star_button`) |
+| GPIO0, GPIO1 | free (UART2) |
+| GPIO16, GPIO17 | free (SPI MOSI/MISO) |
+| GPIO20, GPIO21 | free (I2C1 / JTAG TCK/TMS) |
+| GPIO22 | free (JTAG TDI) |
+| GPIO28 | free |
+| GPIO23 (ADC3) | analog input; measure with a multimeter instead of a binary_sensor |
+
+Excluded: GPIO6/7/8/9/24/26 (PWM outputs in use), GPIO15 (status LED), GPIO10/11 (UART1, flashing).
+
+Sketch (one block per candidate pin; verify the exact syntax against the [ESPHome GPIO binary sensor docs](https://esphome.io/components/binary_sensor/gpio/) before use):
+
+```yaml
+binary_sensor:
+  - platform: gpio
+    id: diag_gpio14
+    name: Diag GPIO14
+    internal: true
+    pin:
+      number: GPIO14
+      mode: INPUT_PULLUP
+```
+
+Procedure: back up the current image first (phase 6c procedure), flash the diagnostic build over UART, open Lamp Remote, press and release the cable button, and read off which diag entity changed. Polarity is unknown by design - any transition on any candidate pin is the signal. Requires the explicit authorization of phase E; the emulator cannot substitute for this (see emulator limit above).
+ Phases A/B are prerequisites for any hardware conclusion; phase C can proceed in parallel from the image and docs.
