@@ -69,7 +69,10 @@ class LifecycleTest(unittest.TestCase):
         self.repo_root = self.temp / "repo"
         self.script_dir = self.repo_root / "scripts" / "emulator"
         self.script_dir.mkdir(parents=True)
-        for name in ("emulator_lamp.py", "start.sh", "stop.sh", "setup.sh", "preflight.sh"):
+        for name in (
+            "emulator_lamp.py", "start.sh", "stop.sh", "setup.sh", "preflight.sh",
+            "config.example.json",
+        ):
             shutil.copy2(SOURCE_SCRIPT_DIR / name, self.script_dir / name)
         self.start_path = self.script_dir / "start.sh"
         self.stop_path = self.script_dir / "stop.sh"
@@ -114,6 +117,10 @@ class LifecycleTest(unittest.TestCase):
         config = {
             "app_image": str(self.input),
             "emulator_path": str(self.emulator),
+            "emulator_args": [
+                "--app-only", "-chip", "BK7231N", "-key", "TUYA", "{app_image}",
+            ],
+            "emulator_env": {"EMU_MAX_INSNS": "0"},
             "expect_sha256": self.input_hash,
         }
         if self.config_path.exists():
@@ -162,7 +169,7 @@ class LifecycleTest(unittest.TestCase):
         expected = (expected_hash or self.input_hash) if with_expected_hash else None
         self.write_config(
             expect_sha256=expected,
-            max_insns=1000000,
+            emulator_env={"EMU_MAX_INSNS": "1000000"},
             wall_seconds=wall_seconds,
             ready_seconds=5,
         )
@@ -223,8 +230,18 @@ class LifecycleTest(unittest.TestCase):
         self.assertEqual(int(fields[19]), record["start_ticks"])
 
     def test_start_stop_and_idempotent_stop(self):
-        started = self.start()
+        self.write_config(
+            emulator_args=["--config-marker", "{app_image}"],
+            emulator_env={"EMU_MAX_INSNS": "1000000", "CONFIG_MARKER": "from-json"},
+            wall_seconds=30,
+            ready_seconds=5,
+        )
+        started = self.run_script(self.start_path)
         self.assertEqual(started.returncode, 0, started.stderr)
+        launch = json.loads((self.runtime / "launch.json").read_text(encoding="utf-8"))
+        self.assertIn("--config-marker", launch["command"])
+        self.assertEqual(launch["command"][-1], str(self.input.resolve()))
+        self.assertEqual(launch["env"]["CONFIG_MARKER"], "from-json")
         state, supervisor = self.record_process_groups()
         self.assertTrue(state["ready"])
         self.assertTrue(state["input_sha256_pinned"])
@@ -276,6 +293,10 @@ class LifecycleTest(unittest.TestCase):
         config = json.loads(self.config_path.read_text(encoding="utf-8"))
         self.assertEqual(config["app_image"], str(self.input.resolve()))
         self.assertEqual(config["emulator_path"], str(self.emulator.resolve()))
+        self.assertEqual(config["emulator_args"][-1], "{app_image}")
+        self.assertEqual(config["emulator_env"]["EMU_MAX_INSNS"], "0")
+        self.assertNotIn("max_insns", config)
+        self.assertNotIn("realtime", config)
 
         started = self.run_script(self.start_path)
         self.assertEqual(started.returncode, 0, started.stderr)
@@ -286,10 +307,19 @@ class LifecycleTest(unittest.TestCase):
         self.assertFalse(self.runtime.exists())
 
     def test_registration_repairs_existing_config_permissions(self):
+        legacy = json.loads(self.config_path.read_text(encoding="utf-8"))
+        legacy.pop("emulator_args")
+        legacy.pop("emulator_env")
+        legacy.update(max_insns=0, realtime=False)
+        self.config_path.write_text(json.dumps(legacy), encoding="utf-8")
         self.config_path.chmod(0o644)
         registered = self.register_emulator()
         self.assertEqual(registered.returncode, 0, registered.stderr)
         self.assertEqual(stat.S_IMODE(self.config_path.stat().st_mode), 0o600)
+        migrated = json.loads(self.config_path.read_text(encoding="utf-8"))
+        self.assertEqual(migrated["emulator_env"]["EMU_MAX_INSNS"], "0")
+        self.assertNotIn("max_insns", migrated)
+        self.assertNotIn("realtime", migrated)
 
     def test_setup_preflight_reports_missing_commands_without_side_effects(self):
         config_before = self.config_path.read_bytes()
@@ -615,6 +645,17 @@ os.execv(command[0], command)
         scratch.mkdir(mode=0o700)
         launch = {
             "version": 1,
+            "command": [
+                str(fake_bwrap), "--chdir", str(scratch),
+                str(self.emulator), str(self.input.resolve()),
+            ],
+            "env": {
+                "EMU_MAX_INSNS": "1000000",
+                "PATH": "/usr/bin:/bin",
+                "HOME": str(scratch),
+                "TMPDIR": str(scratch),
+                "LANG": "C",
+            },
             "input": str(self.input.resolve()),
             "emulator": str(self.emulator),
             "bwrap": str(fake_bwrap),

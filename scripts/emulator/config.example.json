@@ -1,9 +1,20 @@
 {
   "app_image": null,
   "emulator_path": "emulator-tmp/BekenEmulator/bekensim",
+  "emulator_args": [
+    "--app-only",
+    "-chip", "BK7231N",
+    "-key", "TUYA",
+    "{app_image}"
+  ],
+  "emulator_env": {
+    "EMU_MAX_INSNS": "0",
+    "PATH": "/usr/bin:/bin",
+    "HOME": "{scratch}",
+    "TMPDIR": "{scratch}",
+    "LANG": "C"
+  },
   "expect_sha256": null,
-  "max_insns": 0,
   "wall_seconds": 300,
-  "ready_seconds": 15,
-  "realtime": false
+  "ready_seconds": 15
 }

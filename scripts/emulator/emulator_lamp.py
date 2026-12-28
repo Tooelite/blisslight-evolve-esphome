@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bounded, network-isolated BK7231N app-only emulator lifecycle.
+"""Config-driven, bounded BK7231N emulator lifecycle.
 
 This implements only start/stop. It does not establish ESPHome API, GPIO/PWM,
 bootloader, OTA, radio, or physical hardware acceptance.
@@ -13,6 +13,7 @@ import hmac
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import stat
@@ -25,9 +26,10 @@ SCRIPT_PATH = Path(__file__).resolve()
 SCRIPT_DIR = SCRIPT_PATH.parent
 REPO_ROOT = SCRIPT_DIR.parent.parent
 CONFIG_PATH = SCRIPT_DIR / "config.json"
+CONFIG_TEMPLATE_PATH = SCRIPT_DIR / "config.example.json"
 PORTABLE_ROOT = SCRIPT_DIR / "emulator-tmp"
 DEFAULT_RUNTIME = PORTABLE_ROOT / "runtime"
-# Upstream treats max_insns=0 as unlimited; wall_seconds remains the outer bound.
+# Legacy keys are accepted for existing local configs and migrated by setup.
 CONFIG_DEFAULTS = {
     "expect_sha256": None,
     "max_insns": 0,
@@ -35,6 +37,7 @@ CONFIG_DEFAULTS = {
     "ready_seconds": 15,
     "realtime": False,
 }
+PLACEHOLDER_PATTERN = re.compile(r"\{[A-Za-z_][A-Za-z0-9_]*\}")
 READY_MARKERS = (
     "BK7231N app-only container:",
     "Validated application and RBL-header CRC:",
@@ -228,8 +231,13 @@ def register_emulator(value, app_image=None):
             image_setting = str(image)
         config["app_image"] = image_setting
     config.setdefault("app_image", None)
-    for key, value in CONFIG_DEFAULTS.items():
-        config.setdefault(key, value)
+    args, environment, _max_insns, _realtime = emulator_settings(config)
+    config["emulator_args"] = args
+    config["emulator_env"] = environment
+    config.pop("max_insns", None)
+    config.pop("realtime", None)
+    for key in ("expect_sha256", "wall_seconds", "ready_seconds"):
+        config.setdefault(key, CONFIG_DEFAULTS[key])
     write_emulator_config(config)
     print("Emulator and local configuration are ready.")
 
@@ -460,12 +468,9 @@ def start_runtime_locked():
         if expected is not None and (
                 len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected)):
             raise LampError("expect_sha256 must contain exactly 64 hexadecimal characters")
-        max_insns = config_integer(config, "max_insns", 0)
+        args, emulator_env, max_insns, realtime = emulator_settings(config)
         wall_seconds = config_integer(config, "wall_seconds", 1)
         ready_seconds = config_integer(config, "ready_seconds", 1)
-        realtime = config.get("realtime", CONFIG_DEFAULTS["realtime"])
-        if type(realtime) is not bool:
-            raise LampError("realtime must be a boolean")
         pinned = expected is not None
         actual = sha256_file(source)
         if pinned and not hmac.compare_digest(actual, expected):
@@ -475,10 +480,16 @@ def start_runtime_locked():
             raise LampError("bwrap is required at /usr/bin/bwrap")
         if not pinned:
             print("warning: input identity is unpinned; SHA-256 is recorded for traceability only", file=sys.stderr)
+        runtime_path = validate_runtime_path(DEFAULT_RUNTIME)
+        command, launch_env = build_launch_command(
+            args, emulator_env, source, emulator, runtime_path, bwrap,
+        )
         runtime = prepare_runtime()
 
         launch = {
             "version": 1,
+            "command": command,
+            "env": launch_env,
             "input": str(source),
             "input_sha256": actual,
             "input_sha256_pinned": pinned,
@@ -579,34 +590,10 @@ def supervise(runtime_value):
     signal.signal(signal.SIGINT, request_stop)
     signal.signal(signal.SIGTERM, request_stop)
 
-    command = [
-        launch["bwrap"],
-        "--ro-bind", "/", "/",
-        "--ro-bind", launch["input"], launch["input"],
-        "--bind", launch["scratch"], launch["scratch"],
-        "--proc", "/proc",
-        "--dev", "/dev",
-        "--unshare-net",
-        "--unshare-pid",
-        "--cap-drop", "ALL",
-        "--die-with-parent",
-        "--chdir", launch["scratch"],
-        launch["emulator"],
-        "--app-only",
-        "-chip", "BK7231N",
-        "-key", "TUYA",
-    ]
-    if launch["realtime"]:
-        command.append("--realtime")
-    command.append(launch["input"])
-
-    environment = {
-        "EMU_MAX_INSNS": str(launch["max_insns"]),
-        "PATH": "/usr/bin:/bin",
-        "HOME": launch["scratch"],
-        "TMPDIR": launch["scratch"],
-        "LANG": "C",
-    }
+    command = launch.get("command")
+    environment = launch.get("env")
+    if not isinstance(command, list) or not isinstance(environment, dict):
+        raise LampError("invalid launch command or environment")
     child = subprocess.Popen(
         command,
         cwd=launch["scratch"],
@@ -666,6 +653,85 @@ def config_integer(config, key, minimum):
     if type(value) is not int or value < minimum:
         raise LampError("{} must be an integer >= {}".format(key, minimum))
     return value
+
+
+def emulator_settings(config):
+    template = read_json(CONFIG_TEMPLATE_PATH)
+    has_args = "emulator_args" in config
+    has_env = "emulator_env" in config
+    if has_args != has_env:
+        raise LampError("emulator_args and emulator_env must be configured together")
+    if has_args:
+        if "max_insns" in config or "realtime" in config:
+            raise LampError("legacy max_insns/realtime cannot be combined with emulator_args/emulator_env")
+        args = config["emulator_args"]
+        configured_env = config["emulator_env"]
+        realtime = isinstance(args, list) and "--realtime" in args
+    else:
+        args = list(template.get("emulator_args", []))
+        max_insns = config_integer(config, "max_insns", 0)
+        realtime = config.get("realtime", CONFIG_DEFAULTS["realtime"])
+        if type(realtime) is not bool:
+            raise LampError("realtime must be a boolean")
+        if realtime:
+            args.insert(len(args) - 1, "--realtime")
+        configured_env = {"EMU_MAX_INSNS": str(max_insns)}
+    if (not isinstance(args, list) or not args or
+            any(not isinstance(argument, str) or not argument or "\0" in argument
+                for argument in args)):
+        raise LampError("emulator_args must be a non-empty array of strings")
+    if args.count("{app_image}") != 1:
+        raise LampError("emulator_args must contain exactly one {app_image} argument")
+    template_env = template.get("emulator_env")
+    if not isinstance(template_env, dict) or not isinstance(configured_env, dict):
+        raise LampError("emulator_env must be an object with string values")
+    environment = dict(template_env)
+    environment.update(configured_env)
+    if any(not isinstance(key, str) or not key or "=" in key or "\0" in key or
+           not isinstance(value, str) or "\0" in value
+           for key, value in environment.items()):
+        raise LampError("emulator_env must be an object with string values")
+    maximum = environment.get("EMU_MAX_INSNS")
+    if not isinstance(maximum, str) or not maximum.isascii() or not maximum.isdigit():
+        raise LampError("emulator_env.EMU_MAX_INSNS must be a non-negative integer string")
+    return list(args), environment, int(maximum), realtime
+
+
+def resolve_template(value, replacements):
+    for key, replacement in replacements.items():
+        value = value.replace("{" + key + "}", replacement)
+    if PLACEHOLDER_PATTERN.search(value):
+        raise LampError("unknown placeholder in emulator configuration")
+    return value
+
+
+def build_launch_command(args, environment, source, emulator, runtime, bwrap):
+    scratch = runtime / "scratch"
+    replacements = {
+        "app_image": str(source),
+        "scratch": str(scratch),
+        "runtime": str(runtime),
+    }
+    resolved_args = [resolve_template(argument, replacements) for argument in args]
+    resolved_env = {
+        key: resolve_template(value, replacements) for key, value in environment.items()
+    }
+    command = [
+        bwrap,
+        "--ro-bind", "/", "/",
+        "--ro-bind", str(source), str(source),
+        "--bind", str(scratch), str(scratch),
+        "--proc", "/proc",
+        "--dev", "/dev",
+        "--unshare-net",
+        "--unshare-pid",
+        "--cap-drop", "ALL",
+        "--die-with-parent",
+        "--chdir", str(scratch),
+        str(emulator),
+    ]
+    command.extend(resolved_args)
+    return command, resolved_env
 
 
 def build_parser():
