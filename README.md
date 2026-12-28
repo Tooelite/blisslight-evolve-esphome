@@ -56,6 +56,7 @@ Use the original projector power supply. Keep the laser electrically disconnecte
 ## Development
 
 - [Emulator-assisted firmware diagnosis](docs/emulator.md) — verified scope and evidence limits.
+- [Reproducible emulator setup and lifecycle](docs/emulator-setup.md) — pinned build plus bounded, isolated start/stop scripts.
 - [Emulator roadmap](docs/emulator-roadmap.md) — next measurable proof steps and acceptance criteria.
 - [USB-C power-cable button](docs/wiring.md#usb-c-power-cable-button-important) — physical location, unverified GPIO14 mapping and implications for firmware and emulator tests.
 

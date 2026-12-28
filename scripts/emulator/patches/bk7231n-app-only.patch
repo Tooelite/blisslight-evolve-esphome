@@ -1,0 +1,837 @@
+diff --git a/Makefile b/Makefile
+index 06951f3..e64977f 100644
+--- a/Makefile
++++ b/Makefile
+@@ -67,6 +67,7 @@ ARM_SRC := \
+ BEKEN_SRC := \
+     src/beken/chips.cpp \
+     src/beken/beken_crypto.cpp \
++    src/beken/beken_app_only.cpp \
+     src/beken/gpio.cpp \
+     src/beken/periph.cpp \
+     src/beken/tuya_config.cpp \
+@@ -191,6 +192,7 @@ UNIT_SRC := \
+     tests/beken/test_gpio_button.cpp \
+     tests/beken/test_gpio_emulator.cpp \
+     tests/beken/test_image_loader.cpp \
++    tests/beken/test_app_only.cpp \
+     tests/beken/test_watchdog.cpp \
+     tests/test_backends.cpp \
+     tests/esp/test_esp_image.cpp \
+diff --git a/src/beken/emulator_build.cpp b/src/beken/emulator_build.cpp
+index 03484c4..43acc8b 100644
+--- a/src/beken/emulator_build.cpp
++++ b/src/beken/emulator_build.cpp
+@@ -1,6 +1,7 @@
+ /* build_emulator (dump -> configured emulator) and the network attach/close
+  * glue. Port of build_emulator from main.py. */
+ #include "beken/emulator.h"
++#include "beken/beken_app_only.h"
+ #include "netstack.h"
+ #include "wifipeer.h"
+ #include "beken/wifimac.h"
+@@ -44,14 +45,64 @@ BekenEmulator *build_emulator(const std::string &dump_path, const BuildOptions &
+     bool have_physical = true;
+     u32 vector_base = 0;
+ 
+-    /* BK7252 app-only detection */
++    /* Optional strict BK7231N container path.  It is never auto-detected;
++     * the legacy BK7252 heuristic and the full-dump path remain unchanged. */
+     Bytes app_window;
+     size_t encoded_size = 0;
+     bool app_only = false;
+-    if (chip_def->app_only_phys >= 0)
+-        app_only = detect_bk7252_app_only(raw_data, app_window, encoded_size);
++    if (opt.app_only) {
++        if (strcmp(chip_def->name, "BK7231N") != 0) {
++            if (err)
++                *err = "--app-only is supported only for BK7231N.";
++            return 0;
++        }
++        if (opt.with_boot) {
++            if (err)
++                *err = "--app-only starts the application directly and cannot be combined with --with-boot.";
++            return 0;
++        }
++        if (!key || !key->has) {
++            if (err)
++                *err = "--app-only requires an explicit decryption key (for example -key TUYA).";
++            return 0;
++        }
++        BekenAppOnlyImage image;
++        if (!load_bk7231n_app_only(raw_data, *key, image, err))
++            return 0;
++        app_only = true;
++        app = image.app;
++        bootloader.clear();
++        if ((u64)chip_def->app_addr + image.decoded.size() > BekenEmulator::FLASH_SIZE) {
++            if (err)
++                *err = "Decoded BK7231N container does not fit the logical flash window.";
++            return 0;
++        }
++        Bytes logical(BekenEmulator::FLASH_SIZE, (char)0xFF);
++        logical.replace(chip_def->app_addr, image.decoded.size(), image.decoded);
++        flash_data = logical;
++        physical_data = Bytes((size_t)BK7231N_APP_PHYS, (char)0xFF) + raw_data;
++        vector_base = BK7231N_APP_CPU;
++        if (log) {
++            log(strf("BK7231N app-only container: file offset 0 is physical 0x%X / CPU 0x%X.",
++                     (unsigned)BK7231N_APP_PHYS, (unsigned)BK7231N_APP_CPU));
++            log(strf("Validated application and RBL-header CRC: %llu encoded bytes / %llu decoded bytes; encrypted prefix %llu bytes; canonical final FF block.",
++                     (unsigned long long)raw_data.size(), (unsigned long long)image.decoded.size(),
++                     (unsigned long long)image.encrypted_size));
++            log(strf("Intermediate padding is preserved but not CRC-validated and is excluded from the decrypted app prefix: %llu bytes, %llu invalid frame(s), all_FF=%s.",
++                     (unsigned long long)image.padding_encoded_size,
++                     (unsigned long long)image.padding_crc_errors,
++                     image.padding_all_ff ? "yes" : "no"));
++            log(strf("RBL header at physical 0x%X / CPU 0x%X; no bootloader or OTA boot path is tested.",
++                     (unsigned)(BK7231N_APP_PHYS + image.header_encoded_offset),
++                     (unsigned)(BK7231N_APP_CPU + image.header_decoded_offset)));
++        }
++    } else {
++        /* BK7252 app-only detection */
++        if (chip_def->app_only_phys >= 0)
++            app_only = detect_bk7252_app_only(raw_data, app_window, encoded_size);
++    }
+ 
+-    if (app_only) {
++    if (app_only && !opt.app_only) {
+         if (key && key->has) {
+             if (err)
+                 *err = "Detected a plaintext BK7252 app-only dump; do not pass -key.";
+@@ -81,7 +132,7 @@ BekenEmulator *build_emulator(const std::string &dump_path, const BuildOptions &
+                      (unsigned)chip_def->app_only_phys, (unsigned)base));
+             log(strf("Decoded CRC-framed app prefix: %d bytes from %d encoded bytes.", (int)app.size(), (int)encoded_size));
+         }
+-    } else {
++    } else if (!opt.app_only) {
+         flash_data = strip_crcs(raw_data);
+         KeyCoefs k;
+         if (key)
+@@ -106,7 +157,7 @@ BekenEmulator *build_emulator(const std::string &dump_path, const BuildOptions &
+     if (!fit_flash(physical_data, *chip_def, physical_data, err))
+         return 0;
+ 
+-    if (!app.empty() && save_decrypted && !env_has("EMU_REPORT"))
++    if (!app.empty() && save_decrypted && !env_has("EMU_REPORT") && !opt.app_only)
+         write_file("app_decrypted.bin", app);
+ 
+     /* extract_and_decrypt always returns bytes (its fallback is a raw slice,
+diff --git a/src/cli.cpp b/src/cli.cpp
+index 8c9aa43..3d515a2 100644
+--- a/src/cli.cpp
++++ b/src/cli.cpp
+@@ -37,7 +37,7 @@ namespace {
+ 
+ /* ================================================================ parser */
+ enum ActId {
+-    A_HELP, A_DUMP, A_ONLY_UART, A_TRACE_PC, A_WITH_BOOT, A_UART1_HEX, A_UART1_RX, A_UART1_RX_DELAY,
++    A_HELP, A_DUMP, A_ONLY_UART, A_TRACE_PC, A_WITH_BOOT, A_APP_ONLY, A_UART1_HEX, A_UART1_RX, A_UART1_RX_DELAY,
+     A_TUYAMCU, A_TUYAMCU_PID, A_TUYAMCU_RAW, A_TUYAMCU_DP, A_TUYAMCU_INJECT, A_XVR_SELFCLEAR,
+     A_BLE_CORE, A_WIFI, A_WIFI_PEER, A_WIFI_SSID, A_WIFI_PASS, A_WIFI_CHANNEL, A_WIFI_MAC,
+     A_NET_FORWARD, A_NET_OUT, A_NET_HTTP_GET, A_MQTT_PUBLISH, A_PCAP_IP, A_PCAP, A_SNAPSHOT_SAVE,
+@@ -92,6 +92,8 @@ void build_parser()
+         "its UART log goes quiet. Bit 0 may mark a Thumb address.");
+     add(A_WITH_BOOT, "--with-boot", 0, K_TRUE, T_STR, 0,
+         "Start execution from the chip's bootloader partition instead of its app partition");
++    add(A_APP_ONLY, "--app-only", 0, K_TRUE, T_STR, 0,
++        "Load one complete BK7231N LibreTiny app container (not UF2 or a partial dump); validates app/header CRC, preserves unverified padding; requires -key and forbids --with-boot");
+     add(A_UART1_HEX, "--uart1-hex", 0, K_TRUE, T_STR, 0,
+         "Show UART1 (TuyaMCU link) as tagged hex; UART2 stays text log");
+     add(A_UART1_RX, "--uart1-rx", 0, K_STORE, T_STR, "TEXT",
+@@ -1425,6 +1427,7 @@ int cli_main(int argc, char **argv)
+         opt.insn_cycles = (unsigned)ns.num[A_INSN_CYCLES];
+     }
+     opt.with_boot = ns.flag[A_WITH_BOOT];
++    opt.app_only = ns.flag[A_APP_ONLY];
+     opt.only_uart = ns.flag[A_ONLY_UART];
+     opt.uart1_hex = ns.flag[A_UART1_HEX];
+     if (ns.given[A_UART1_RX_DELAY]) {
+diff --git a/src/emulator_backend.cpp b/src/emulator_backend.cpp
+index c02c618..3d05bee 100644
+--- a/src/emulator_backend.cpp
++++ b/src/emulator_backend.cpp
+@@ -67,6 +67,10 @@ EmulatorBackend *build_backend(const std::string &path, const BuildOptions &opti
+             + ". Known chips: " + join(backend_chip_names(), ", ") + ".";
+         return 0;
+     }
++    if (options.app_only && info.chip != "BK7231N") {
++        if (err) *err = "--app-only is supported only for BK7231N.";
++        return 0;
++    }
+     BuildOptions normalized = options;
+     normalized.chip = info.chip;
+     return builder(path, normalized, key, err, log, save_decrypted, exception_type);
+diff --git a/src/emulator_options.h b/src/emulator_options.h
+index 863a460..0855520 100644
+--- a/src/emulator_options.h
++++ b/src/emulator_options.h
+@@ -15,6 +15,7 @@ struct BuildOptions {
+     unsigned xtal_mhz; /* zero selects the chip's default crystal */
+     unsigned psram_mb; /* optional external ESP32 SPI RAM, absent by default */
+     bool with_boot;
++    bool app_only; /* explicit strict BK7231N container path; never auto-detected */
+     bool only_uart;
+     bool uart1_hex;
+     Bytes uart1_rx;
+@@ -49,7 +50,7 @@ struct BuildOptions {
+     bool rom_boot; /* ESP32-S3: power on through the supplied mask ROM */
+     bool wifi_ap_net_out;
+     BuildOptions()
+-        : chip("BK7231"), rom_hle(false), xtal_mhz(0), psram_mb(0), with_boot(false), only_uart(false), uart1_hex(false),
++        : chip("BK7231"), rom_hle(false), xtal_mhz(0), psram_mb(0), with_boot(false), app_only(false), only_uart(false), uart1_hex(false),
+           uart1_rx_delay(CONSOLE_RX_HOLDOFF_INSNS), uart1_rx_delay_set(false),
+           tuyamcu(false), tuyamcu_raw(false), xvr_selfclear(false), ble_core(-1), wifi(false),
+           realtime(false), insn_cycles(0), ble_central_port(0), wifi_ap_channel(1), pc_profile(0), rom_boot(false), wifi_ap_net_out(false) {}
+diff --git a/tests/beken/pytests.h b/tests/beken/pytests.h
+index b38d063..bbe7af8 100644
+--- a/tests/beken/pytests.h
++++ b/tests/beken/pytests.h
+@@ -20,6 +20,7 @@
+ int gpio_button_tests();
+ int gpio_emulator_tests();
+ int image_loader_tests();
++int app_only_tests();
+ int watchdog_tests();
+ int chips_tests();
+ int timers_tests();
+diff --git a/tests/unittests.cpp b/tests/unittests.cpp
+index b9e38f0..8d2fb1a 100644
+--- a/tests/unittests.cpp
++++ b/tests/unittests.cpp
+@@ -163,6 +163,7 @@ int main(int argc, char **argv)
+         {"timers", timers_tests},
+         {"gpio_emulator", gpio_emulator_tests},
+         {"image_loader", image_loader_tests},
++        {"app_only", app_only_tests},
+         {"watchdog", watchdog_tests},
+         {"gpio_button", gpio_button_tests},
+     };
+diff --git a/src/beken/beken_app_only.cpp b/src/beken/beken_app_only.cpp
+new file mode 100644
+index 0000000..6090322
+--- /dev/null
++++ b/src/beken/beken_app_only.cpp
+@@ -0,0 +1,219 @@
++#include "beken/beken_app_only.h"
++
++#include <string.h>
++
++namespace {
++
++bool fail(std::string *err, const std::string &message)
++{
++    if (err)
++        *err = message;
++    return false;
++}
++
++bool all_byte(const Bytes &data, size_t offset, size_t length, u8 value)
++{
++    if (offset > data.size() || length > data.size() - offset)
++        return false;
++    for (size_t i = 0; i < length; i++)
++        if ((u8)data[offset + i] != value)
++            return false;
++    return true;
++}
++
++u32 crc32_ieee(const u8 *data, size_t length)
++{
++    u32 crc = 0xFFFFFFFFu;
++    for (size_t i = 0; i < length; i++) {
++        crc ^= data[i];
++        for (int bit = 0; bit < 8; bit++)
++            crc = (crc >> 1) ^ ((crc & 1u) ? 0xEDB88320u : 0u);
++    }
++    return crc ^ 0xFFFFFFFFu;
++}
++
++u32 crc32_ieee(const Bytes &data)
++{
++    return crc32_ieee((const u8 *)data.data(), data.size());
++}
++
++bool valid_linked_vectors(const Bytes &app)
++{
++    if (!looks_like_arm_vectors(app, 0))
++        return false;
++    std::vector<u32> destinations = arm_vector_destinations(app, 0, BK7231N_APP_CPU);
++    if (destinations.empty() || destinations[0] < BK7231N_APP_CPU ||
++        destinations[0] >= 0x00200000u)
++        return false;
++    int linked = 0;
++    for (size_t i = 0; i < destinations.size(); i++)
++        if (destinations[i] >= BK7231N_APP_CPU && destinations[i] < 0x00200000u)
++            linked++;
++    return linked >= 6;
++}
++
++} // namespace
++
++bool load_bk7231n_app_only(const Bytes &encoded, const KeyCoefs &key,
++                           BekenAppOnlyImage &out, std::string *err)
++{
++    out = BekenAppOnlyImage();
++    if (err)
++        err->clear();
++    if (!key.has)
++        return fail(err, "BK7231N app-only requires an explicit decryption key (for example -key TUYA).");
++    if (encoded.size() != BK7231N_APP_ENCODED_SIZE)
++        return fail(err, strf("BK7231N app-only expects one complete %llu-byte encoded container, got %llu bytes; UF2 and partial dumps are not accepted.",
++                             (unsigned long long)BK7231N_APP_ENCODED_SIZE,
++                             (unsigned long long)encoded.size()));
++    if (encoded.size() % 34 != 0)
++        return fail(err, "BK7231N app-only container is not aligned to 34-byte CRC blocks.");
++
++    const size_t block_count = encoded.size() / 34;
++    std::vector<bool> erased(block_count, false);
++    std::vector<bool> crc_valid(block_count, false);
++    std::vector<u16> crc_expected(block_count, 0), crc_actual(block_count, 0);
++    out.decoded.reserve(block_count * 32);
++    for (size_t block = 0; block < block_count; block++) {
++        const size_t offset = block * 34;
++        Bytes frame = encoded.substr(offset, 34);
++        if (frame == Bytes(34, (char)0xFF)) {
++            /* ltchiptool uncrc accepts an entirely erased physical block. */
++            erased[block] = true;
++            crc_valid[block] = true;
++            out.decoded.append(32, (char)0xFF);
++            continue;
++        }
++        const u16 expected = (u16)(((u8)frame[32] << 8) | (u8)frame[33]);
++        const u16 actual = crc16(frame.substr(0, 32), 0xFFFF);
++        crc_expected[block] = expected;
++        crc_actual[block] = actual;
++        crc_valid[block] = (actual == expected);
++        /* Keep the payload bytes even when this frame is in the unverified
++         * padding.  The layout checks below decide whether its CRC matters. */
++        out.decoded.append(frame, 0, 32);
++    }
++    if (out.decoded.size() != BK7231N_APP_DECODED_SIZE)
++        return fail(err, "Decoded BK7231N container has an unexpected size.");
++
++    const size_t header_encoded_offset = encoded.size() - BK7231N_APP_HEADER_ENCODED_SIZE;
++    const size_t header_decoded_offset = out.decoded.size() - BK7231N_APP_HEADER_DECODED_SIZE;
++    for (size_t block = block_count - 3; block < block_count; block++) {
++        if (erased[block])
++            return fail(err, "RBL header is missing or erased.");
++        if (!crc_valid[block])
++            return fail(err, strf("CRC16 mismatch in RBL header block %llu at encoded offset 0x%llX (expected 0x%04X, calculated 0x%04X).",
++                                 (unsigned long long)block, (unsigned long long)block * 34,
++                                 (unsigned)crc_expected[block], (unsigned)crc_actual[block]));
++    }
++    const Bytes header = out.decoded.substr(header_decoded_offset, BK7231N_APP_HEADER_DECODED_SIZE);
++    if (header.compare(0, 4, Bytes("RBL\0", 4)) != 0)
++        return fail(err, "RBL header magic is not RBL\\0.");
++    const u32 header_crc_expected = g32le(header, 92);
++    const u32 header_crc_actual = crc32_ieee((const u8 *)header.data(), 92);
++    if (header_crc_actual != header_crc_expected)
++        return fail(err, strf("RBL header CRC32 mismatch (expected 0x%08X, calculated 0x%08X).",
++                             (unsigned)header_crc_expected, (unsigned)header_crc_actual));
++    if ((u8)header[4] != 0 || (u8)header[5] != 0)
++        return fail(err, "Only uncompressed, unencrypted RBL app metadata is supported by this pilot.");
++
++    const Bytes name_field = header.substr(12, 16);
++    const size_t name_end = name_field.find('\0');
++    if (name_end == Bytes::npos || name_field.substr(0, name_end) != "app")
++        return fail(err, "RBL container is not an app image.");
++    const u32 raw_size = g32le(header, 84);
++    const u32 data_size = g32le(header, 88);
++    if (data_size < 64 || (data_size & 31u) != 0)
++        return fail(err, "RBL data_size is not a valid packed application size.");
++    const size_t encrypted_size = (size_t)data_size - 32u;
++    /* Canonical no-partition-table package: raw_size is either E+16 or
++     * E+48, depending on the original firmware's alignment. */
++    if (!((u64)raw_size == (u64)encrypted_size + 16u ||
++          (u64)raw_size == (u64)encrypted_size + 48u))
++        return fail(err, "RBL raw_size/data_size are inconsistent with the canonical app layout; partition-table variants are not supported.");
++    if ((u64)data_size > (u64)header_decoded_offset)
++        return fail(err, "RBL data_size overlaps the container padding or header.");
++
++    const size_t binary_encoded_size = ((size_t)data_size / 32u) * 34u;
++    if (binary_encoded_size > header_encoded_offset)
++        return fail(err, "RBL binary area overlaps the RBL header.");
++    const size_t padding_encoded_size = header_encoded_offset - binary_encoded_size;
++    if (padding_encoded_size % 34 != 0)
++        return fail(err, "RBL container padding is not aligned to physical CRC blocks.");
++    if ((size_t)data_size + (padding_encoded_size / 34u) * 32u != header_decoded_offset)
++        return fail(err, "RBL binary, padding, and header sizes do not describe the container.");
++
++    /* The official reader consumes only the binary area and the terminal
++     * RBL header.  Padding between them is not part of the application and
++     * is not read or CRC-validated by that reader.  Preserve it for the
++     * physical/logical mapping, but never mistake it for validated firmware. */
++    const size_t binary_blocks = binary_encoded_size / 34u;
++    for (size_t block = 0; block < binary_blocks; block++) {
++        if (erased[block])
++            return fail(err, "Erased block inside the packed application area.");
++        if (!crc_valid[block])
++            return fail(err, strf("CRC16 mismatch in container block %llu at encoded offset 0x%llX (expected 0x%04X, calculated 0x%04X).",
++                                 (unsigned long long)block, (unsigned long long)block * 34,
++                                 (unsigned)crc_expected[block], (unsigned)crc_actual[block]));
++    }
++    out.padding_crc_errors = 0;
++    out.padding_all_ff = true;
++    for (size_t block = binary_blocks; block < header_encoded_offset / 34u; block++) {
++        if (!crc_valid[block])
++            out.padding_crc_errors++;
++        if (!all_byte(encoded, block * 34, 34, 0xFF))
++            out.padding_all_ff = false;
++    }
++
++    const size_t final_block = binary_encoded_size / 34u - 1u;
++    const size_t final_encoded_offset = final_block * 34u;
++    if (!all_byte(out.decoded, encrypted_size, 32, 0xFF) ||
++        (u8)encoded[final_encoded_offset + 32] != 0x00 ||
++        (u8)encoded[final_encoded_offset + 33] != 0x0C)
++        return fail(err, "The final 32-byte package padding block is not canonical unencrypted FF padding.");
++
++    /* RBL.update() hashes ciphertext plus FF*16 and 0x10*16.  The emitted
++     * final block is FF*32; the 0x10 block is metadata-only and therefore
++     * must be reconstructed rather than taken from the emitted padding. */
++    Bytes checked;
++    checked.reserve(data_size);
++    checked.append(out.decoded, 0, encrypted_size);
++    checked.append(16, (char)0xFF);
++    checked.append(16, (char)0x10);
++    if (checked.size() != data_size)
++        return fail(err, "Internal RBL check-size mismatch.");
++    const u32 data_crc_actual = crc32_ieee(checked);
++    const u32 data_crc_expected = g32le(header, 76);
++    if (data_crc_actual != data_crc_expected)
++        return fail(err, strf("RBL data CRC32 mismatch (expected 0x%08X, calculated 0x%08X).",
++                             (unsigned)data_crc_expected, (unsigned)data_crc_actual));
++    u32 data_hash_actual = 0x811C9DC5u;
++    for (size_t i = 0; i < checked.size() && i < raw_size; i++) {
++        data_hash_actual ^= (u8)checked[i];
++        data_hash_actual *= 0x01000193u;
++    }
++    const u32 data_hash_expected = g32le(header, 80);
++    if (data_hash_actual != data_hash_expected)
++        return fail(err, strf("RBL data hash mismatch (expected 0x%08X, calculated 0x%08X).",
++                             (unsigned)data_hash_expected, (unsigned)data_hash_actual));
++
++    bool overflow = false;
++    Bytes plain = BekenCodeCipher(key.c0, key.c1, key.c2, key.c3)
++                      .decrypt(out.decoded.substr(0, encrypted_size), BK7231N_APP_CPU, &overflow);
++    if (overflow)
++        return fail(err, "Beken stream-cipher overflow while decrypting the app prefix.");
++    if (plain.size() != encrypted_size)
++        return fail(err, "Decrypted app prefix has an unexpected length.");
++    if (!valid_linked_vectors(plain))
++        return fail(err, "Decrypted app has no valid linked ARM vector table at CPU 0x10000; wrong key, stream address, or image layout.");
++
++    out.app = plain;
++    out.raw_size = raw_size;
++    out.data_size = data_size;
++    out.encrypted_size = encrypted_size;
++    out.binary_encoded_size = binary_encoded_size;
++    out.padding_encoded_size = padding_encoded_size;
++    out.header_encoded_offset = header_encoded_offset;
++    out.header_decoded_offset = header_decoded_offset;
++    return true;
++}
+diff --git a/src/beken/beken_app_only.h b/src/beken/beken_app_only.h
+new file mode 100644
+index 0000000..7ca1965
+--- /dev/null
++++ b/src/beken/beken_app_only.h
+@@ -0,0 +1,47 @@
++/* Strict, optional BK7231N LibreTiny app-container loader for the pilot.
++ * This is intentionally separate from the legacy full-dump loader. */
++#ifndef BK_BEKEN_APP_ONLY_H
++#define BK_BEKEN_APP_ONLY_H
++
++#include "beken/beken_crypto.h"
++
++static const u32 BK7231N_APP_PHYS = 0x00011000u;
++static const u32 BK7231N_APP_CPU = 0x00010000u;
++static const size_t BK7231N_APP_ENCODED_SIZE = 0x118F70u;
++static const size_t BK7231N_APP_DECODED_SIZE = 0x108700u;
++static const size_t BK7231N_APP_HEADER_ENCODED_SIZE = 102u;
++static const size_t BK7231N_APP_HEADER_DECODED_SIZE = 96u;
++
++struct BekenAppOnlyImage {
++    /* Format-decoded container, with the encrypted prefix still encrypted.
++     * Application and header frames are CRC-validated; padding payload bytes
++     * are carried without validation and excluded from the decrypted app prefix. */
++    Bytes decoded;
++    /* Plaintext prefix of length data_size - 32, linked at CPU 0x10000. */
++    Bytes app;
++    u32 raw_size;
++    u32 data_size;
++    size_t encrypted_size;
++    size_t binary_encoded_size;
++    size_t padding_encoded_size;
++    size_t padding_crc_errors;
++    bool padding_all_ff;
++    size_t header_encoded_offset;
++    size_t header_decoded_offset;
++
++    BekenAppOnlyImage()
++        : raw_size(0), data_size(0), encrypted_size(0), binary_encoded_size(0),
++          padding_encoded_size(0), padding_crc_errors(0), padding_all_ff(true),
++          header_encoded_offset(0), header_decoded_offset(0) {}
++};
++
++/* Parse and decrypt one complete BK7231N app container.  Application and
++ * header CRCs are mandatory; intermediate padding is preserved but explicitly
++ * unverified, matching the official reader's input boundary.
++ * File offset zero means physical 0x11000 and CPU 0x10000.  No UF2,
++ * partial dump, bootloader, partition-table variant, or OTA image is accepted.
++ * On failure, out is empty and err contains a diagnostic. */
++bool load_bk7231n_app_only(const Bytes &encoded, const KeyCoefs &key,
++                           BekenAppOnlyImage &out, std::string *err);
++
++#endif
+diff --git a/tests/beken/test_app_only.cpp b/tests/beken/test_app_only.cpp
+new file mode 100644
+index 0000000..5eb0932
+--- /dev/null
++++ b/tests/beken/test_app_only.cpp
+@@ -0,0 +1,344 @@
++/* Synthetic tests for the optional, strict BK7231N LibreTiny app loader.
++ *
++ * The fixtures are generated independently by the installed official
++ * ltchiptool BekenBinary/RBL implementation.  Set BK7231N_APP_FIXTURE_DIR to
++ * the public fixture directory to run this suite; no private image is read.
++ * Without that variable the suite is an explicit SKIP, like other optional
++ * firmware-dependent tests in this tree. */
++#include "beken/pytests.h"
++#include "beken/beken_app_only.h"
++#include "beken/beken_crypto.h"
++
++#include <stdlib.h>
++#include <string.h>
++
++static int pt_checks;
++typedef PyTestAccess A;
++
++static Bytes g_aligned, g_unaligned, g_wrong_stream, g_bad_vectors, g_openbk;
++static Bytes g_aligned_app, g_unaligned_app, g_aligned_raw, g_unaligned_raw;
++static KeyCoefs g_key;
++
++static u32 test_crc32(const u8 *data, size_t length)
++{
++    u32 crc = 0xFFFFFFFFu;
++    for (size_t i = 0; i < length; i++) {
++        crc ^= data[i];
++        for (int bit = 0; bit < 8; bit++)
++            crc = (crc >> 1) ^ ((crc & 1u) ? 0xEDB88320u : 0u);
++    }
++    return crc ^ 0xFFFFFFFFu;
++}
++
++static Bytes fixture_path(const std::string &dir, const std::string &name, const char *suffix)
++{
++    return path_join(dir, name + suffix);
++}
++
++static bool read_fixture(const std::string &dir, const std::string &name, Bytes &encoded, Bytes *app = 0, Bytes *raw = 0)
++{
++    if (!read_file(fixture_path(dir, name, ".rbl"), encoded))
++        return false;
++    if (app && !read_file(fixture_path(dir, name, ".expected-app.bin"), *app))
++        return false;
++    if (raw && !read_file(fixture_path(dir, name, ".raw"), *raw))
++        return false;
++    return true;
++}
++
++static Bytes decoded_header(const Bytes &encoded)
++{
++    Bytes header;
++    const size_t start = encoded.size() - BK7231N_APP_HEADER_ENCODED_SIZE;
++    for (size_t i = 0; i < 3; i++)
++        header.append(encoded, start + i * 34, 32);
++    return header;
++}
++
++static void put_frame(Bytes &encoded, size_t frame, const Bytes &data)
++{
++    Bytes framed = data;
++    const u16 crc = crc16(data, 0xFFFF);
++    framed += (char)(crc >> 8);
++    framed += (char)(crc & 0xFF);
++    encoded.replace(frame * 34, 34, framed);
++}
++
++static void replace_header(Bytes &encoded, const Bytes &header)
++{
++    const size_t start = encoded.size() - BK7231N_APP_HEADER_ENCODED_SIZE;
++    for (size_t i = 0; i < 3; i++) {
++        Bytes frame = header.substr(i * 32, 32);
++        const u16 crc = crc16(frame, 0xFFFF);
++        frame += (char)(crc >> 8);
++        frame += (char)(crc & 0xFF);
++        encoded.replace(start + i * 34, 34, frame);
++    }
++}
++
++static void fix_header_crc(Bytes &header)
++{
++    wr32le(&header[92], test_crc32((const u8 *)header.data(), 92));
++}
++
++static BekenEmulator *build_from_bytes(const Bytes &raw, BuildOptions opt, const KeyCoefs *key, std::string *err)
++{
++    opt.only_uart = true;
++    opt.ble_core = 0;
++    const std::string path = make_temp_file("bk7231n_app_only_test_", ".bin");
++    write_file(path, raw);
++    std::string e;
++    BekenEmulator *emu = build_emulator(path, opt, key, &e, 0, false);
++    remove_file(path);
++    if (err)
++        *err = e;
++    return emu;
++}
++
++static BuildOptions app_opts(const char *chip = "BK7231N")
++{
++    BuildOptions opt;
++    opt.chip = chip;
++    opt.app_only = true;
++    opt.only_uart = true;
++    opt.ble_core = 0;
++    return opt;
++}
++
++static bool rejects(const Bytes &encoded, const KeyCoefs &key, const char *fragment)
++{
++    BekenAppOnlyImage image;
++    std::string err;
++    const bool ok = load_bk7231n_app_only(encoded, key, image, &err);
++    PT_CHECK(!ok, strf("damaged input is rejected (%s)", fragment));
++    PT_CHECK(contains(err, fragment), strf("diagnostic contains '%s': %s", fragment, err.c_str()));
++    return true;
++}
++
++static bool test_valid_fixtures_and_boundaries()
++{
++    const Bytes *images[2] = {&g_aligned, &g_unaligned};
++    const Bytes *apps[2] = {&g_aligned_app, &g_unaligned_app};
++    const Bytes *raws[2] = {&g_aligned_raw, &g_unaligned_raw};
++    for (int i = 0; i < 2; i++) {
++        BekenAppOnlyImage image;
++        std::string err;
++        PT_CHECK(load_bk7231n_app_only(*images[i], g_key, image, &err), "valid official fixture: " + err);
++        PT_CHECK(image.app == *apps[i], "decrypted app is byte-identical to official expected app");
++        PT_CHECK(image.app.substr(0, raws[i]->size()) == *raws[i], "raw fixture prefix survives decryption");
++        PT_CHECK(image.decoded.size() == BK7231N_APP_DECODED_SIZE, "decoded container size");
++        PT_CHECK(image.encrypted_size == apps[i]->size(), "only the encrypted prefix is returned as app");
++        PT_CHECK(image.header_encoded_offset == 0x118F0A, "encoded RBL header offset");
++        PT_CHECK(image.header_decoded_offset == 0x1086A0, "decoded RBL header offset");
++        PT_CHECK(image.binary_encoded_size == 306, "small fixture binary size");
++        PT_CHECK(image.padding_encoded_size == 1150424, "small fixture padding size");
++        PT_CHECK(image.padding_crc_errors == 0 && image.padding_all_ff,
++                 "canonical synthetic padding is FF and CRC-valid");
++        PT_CHECK(image.decoded.substr(image.encrypted_size, 32) == Bytes(32, (char)0xFF),
++                 "final package block remains unencrypted FF");
++        PT_CHECK(image.decoded.substr(image.header_decoded_offset, 96) == decoded_header(*images[i]),
++                 "RBL header remains unchanged");
++        bool overflow = false;
++        const Bytes reencrypted = BekenCodeCipher(g_key.c0, g_key.c1, g_key.c2, g_key.c3)
++                                      .decrypt(image.app, BK7231N_APP_CPU, &overflow);
++        PT_CHECK(!overflow && reencrypted == image.decoded.substr(0, image.encrypted_size),
++                 "re-encryption reproduces exactly the encrypted prefix");
++        PT_CHECK(image.decoded.substr(image.encrypted_size + 32,
++                                      image.header_decoded_offset - image.encrypted_size - 32) ==
++                     Bytes(image.header_decoded_offset - image.encrypted_size - 32, (char)0xFF),
++                 "container padding remains unchanged FF");
++    }
++    return true;
++}
++
++static bool test_mapping_setup_and_exceptions()
++{
++    BekenAppOnlyImage image;
++    std::string err;
++    PT_CHECK(load_bk7231n_app_only(g_aligned, g_key, image, &err), "fixture parses for mapping test");
++    BekenEmulator *emu = build_from_bytes(g_aligned, app_opts(), &g_key, &err);
++    PT_CHECK(emu != 0, "app-only emulator builds: " + err);
++    PT_CHECK(A::app(*emu) == g_aligned_app, "emulator app is byte-identical");
++    PT_CHECK(A::exception_vector_base(*emu) == BK7231N_APP_CPU, "exception vector base is CPU 0x10000");
++    PT_CHECK(A::raw_flash(*emu).size() == BekenEmulator::FLASH_SIZE, "logical flash spans 2 MiB");
++    PT_CHECK(A::raw_flash(*emu).substr(BK7231N_APP_CPU, image.encrypted_size) ==
++                 image.decoded.substr(0, image.encrypted_size),
++             "logical CPU mapping preserves the CRC-decoded encrypted container");
++    PT_CHECK(A::raw_flash(*emu).substr(BK7231N_APP_CPU + image.encrypted_size, 32) == Bytes(32, (char)0xFF),
++             "logical final package block remains FF");
++    PT_CHECK(A::have_physical(*emu), "physical flash is present");
++    PT_CHECK(A::physical_flash(*emu).substr(0, BK7231N_APP_PHYS) == Bytes(BK7231N_APP_PHYS, (char)0xFF),
++             "physical prefix before app is erased");
++    PT_CHECK(A::physical_flash(*emu).substr(BK7231N_APP_PHYS, g_aligned.size()) == g_aligned,
++             "physical 0x11000 mapping preserves encoded input bytes");
++    emu->setup();
++    PT_CHECK(emu->memory().read_bytes(BK7231N_APP_CPU, g_aligned_app.size()) == g_aligned_app,
++             "setup maps plaintext at CPU 0x10000");
++    PT_CHECK(emu->memory().read_bytes(BK7231N_APP_CPU + image.header_decoded_offset, 96) == decoded_header(g_aligned),
++             "setup maps RBL header at CPU 0x1186A0");
++    PT_CHECK(emu->cpu().vector_base == BK7231N_APP_CPU, "setup applies exception vector base");
++    emu->state.icu_global_int_en = 1;
++    emu->cpu().reg_write(REG_CPSR, 0x13);
++    emu->cpu().reg_write(REG_PC, BK7231N_APP_CPU + 0x100);
++    A::trigger_irq(*emu);
++    PT_CHECK(emu->cpu().reg_read(REG_PC) == BK7231N_APP_CPU + 0x18, "IRQ uses relocated app vector");
++    delete emu;
++    return true;
++}
++
++static bool test_crc_header_and_size_rejection()
++{
++    Bytes bad = g_aligned;
++    bad[0] ^= 1;
++    PT_CHECK(rejects(bad, g_key, "CRC16 mismatch"), "bad block CRC");
++
++    bad = g_aligned;
++    bad[bad.size() - 2] ^= 1;
++    PT_CHECK(rejects(bad, g_key, "CRC16 mismatch"), "bad header-frame CRC");
++
++    bad = g_aligned.substr(0, g_aligned.size() - 34);
++    PT_CHECK(rejects(bad, g_key, "complete"), "truncated container");
++
++    bad = g_aligned;
++    for (size_t i = 0; i < 3; i++)
++        bad.replace(bad.size() - 102 + i * 34, 34, Bytes(34, (char)0xFF));
++    PT_CHECK(rejects(bad, g_key, "header"), "erased/missing RBL header");
++
++    bad = g_aligned;
++    Bytes header = decoded_header(bad);
++    header[0] = 'X';
++    replace_header(bad, header); /* valid frame CRCs, deliberately stale header CRC */
++    PT_CHECK(rejects(bad, g_key, "magic"), "wrong RBL magic");
++
++    bad = g_aligned;
++    header = decoded_header(bad);
++    header[8] ^= 1;
++    replace_header(bad, header);
++    PT_CHECK(rejects(bad, g_key, "header CRC32"), "bad RBL header CRC");
++
++    bad = g_aligned;
++    header = decoded_header(bad);
++    wr32le(&header[84], 0x12345678u);
++    fix_header_crc(header);
++    replace_header(bad, header);
++    PT_CHECK(rejects(bad, g_key, "raw_size/data_size"), "inconsistent RBL sizes");
++    return true;
++}
++
++static bool test_padding_binary_and_vector_rejection()
++{
++    BekenAppOnlyImage image;
++    std::string err;
++    PT_CHECK(load_bk7231n_app_only(g_aligned, g_key, image, &err), "fixture parses for mutations");
++
++    Bytes bad = g_aligned;
++    /* An entirely erased frame is accepted by uncrc, but not inside the
++     * packed application area. */
++    bad.replace(0, 34, Bytes(34, (char)0xFF));
++    PT_CHECK(rejects(bad, g_key, "packed application"), "erased block inside binary");
++
++    bad = g_aligned;
++    put_frame(bad, image.binary_encoded_size / 34 - 1, Bytes(32, 0));
++    PT_CHECK(rejects(bad, g_key, "final 32-byte"), "non-canonical final package block");
++
++    /* Padding is outside the official reader's application input boundary.
++     * Non-FF data and even a bad padding CRC must not alter the validated app,
++     * but the condition must remain visible in the parser result. */
++    bad = g_aligned;
++    const size_t padding_frame = image.binary_encoded_size / 34;
++    put_frame(bad, padding_frame, Bytes(32, 0));
++    BekenAppOnlyImage non_ff_padding;
++    PT_CHECK(load_bk7231n_app_only(bad, g_key, non_ff_padding, &err),
++             "CRC-valid non-FF padding is outside the app: " + err);
++    PT_CHECK(non_ff_padding.app == g_aligned_app && non_ff_padding.padding_crc_errors == 0 &&
++                 !non_ff_padding.padding_all_ff,
++             "non-FF padding is preserved and distinguished from validated app data");
++    bad[padding_frame * 34 + 32] ^= 1;
++    BekenAppOnlyImage bad_padding_crc;
++    PT_CHECK(load_bk7231n_app_only(bad, g_key, bad_padding_crc, &err),
++             "bad padding CRC is explicitly unverified, not an app failure: " + err);
++    PT_CHECK(bad_padding_crc.app == g_aligned_app && bad_padding_crc.padding_crc_errors == 1 &&
++                 !bad_padding_crc.padding_all_ff,
++             "bad padding CRC is counted without changing the app bytes");
++
++    PT_CHECK(rejects(g_wrong_stream, g_key, "vector"), "wrong cipher stream address");
++    PT_CHECK(rejects(g_bad_vectors, g_key, "vector"), "invalid decrypted ARM vectors");
++
++    KeyCoefs wrong = g_key;
++    wrong.c0 ^= 1u;
++    PT_CHECK(rejects(g_aligned, wrong, "vector"), "wrong decryption key");
++    KeyCoefs missing;
++    PT_CHECK(rejects(g_aligned, missing, "explicit decryption key"), "missing decryption key");
++    return true;
++}
++
++static bool test_option_rejection_and_legacy_variant()
++{
++    std::string err;
++    BuildOptions opt = app_opts();
++    opt.with_boot = true;
++    BekenEmulator *emu = build_from_bytes(g_aligned, opt, &g_key, &err);
++    PT_CHECK(emu == 0 && contains(err, "cannot be combined"), "--with-boot is rejected");
++    delete emu;
++
++    opt = app_opts("BK7252");
++    emu = build_from_bytes(g_aligned, opt, &g_key, &err);
++    PT_CHECK(emu == 0 && contains(err, "only for BK7231N"), "wrong chip is rejected");
++    delete emu;
++
++    opt = app_opts();
++    emu = build_from_bytes(g_aligned, opt, 0, &err);
++    PT_CHECK(emu == 0 && contains(err, "requires an explicit"), "missing CLI key is rejected");
++    delete emu;
++
++    /* OpenBK 1.18.300 is a public comparison image, not a current
++     * LibreTiny 1.14 fixture.  Its RBL CRC/final-block layout differs from
++     * the official current packager; it must not be made green by weakening
++     * the strict current-format checks. */
++    BekenAppOnlyImage legacy;
++    PT_CHECK(!load_bk7231n_app_only(g_openbk, g_key, legacy, &err),
++             "different legacy OpenBK packing is not silently accepted");
++    PT_CHECK(contains(err, "canonical") || contains(err, "CRC") || contains(err, "padding"),
++             "legacy variant has an explicit format diagnostic: " + err);
++    return true;
++}
++
++int app_only_tests()
++{
++    pt_checks = 0;
++    const std::string dir = env_get("BK7231N_APP_FIXTURE_DIR");
++    if (dir.empty()) {
++        printf("SKIP app_only (set BK7231N_APP_FIXTURE_DIR to public synthetic fixtures)\n");
++        return 0;
++    }
++    if (!read_fixture(dir, "synthetic-aligned", g_aligned, &g_aligned_app, &g_aligned_raw) ||
++        !read_fixture(dir, "synthetic-unaligned", g_unaligned, &g_unaligned_app, &g_unaligned_raw) ||
++        !read_fixture(dir, "synthetic-wrong-stream", g_wrong_stream) ||
++        !read_fixture(dir, "synthetic-bad-vectors", g_bad_vectors) ||
++        !read_file(fixture_path(dir, "openbk7231n-app", ".rbl"), g_openbk)) {
++        printf("[FAIL] app_only fixture loading from %s\n", dir.c_str());
++        return -1;
++    }
++    std::string err;
++    if (!parse_key("TUYA", g_key, &err)) {
++        printf("[FAIL] app_only public key: %s\n", err.c_str());
++        return -1;
++    }
++    struct T {
++        const char *name;
++        bool (*fn)();
++    } tests[] = {
++        {"test_valid_fixtures_and_boundaries", test_valid_fixtures_and_boundaries},
++        {"test_mapping_setup_and_exceptions", test_mapping_setup_and_exceptions},
++        {"test_crc_header_and_size_rejection", test_crc_header_and_size_rejection},
++        {"test_padding_binary_and_vector_rejection", test_padding_binary_and_vector_rejection},
++        {"test_option_rejection_and_legacy_variant", test_option_rejection_and_legacy_variant},
++    };
++    for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
++        if (!tests[i].fn())
++            return -1;
++        pt_pass(tests[i].name);
++    }
++    printf("All BK7231N app-only self-tests passed.\n");
++    return pt_checks;
++}
