@@ -55,7 +55,7 @@ BACKOFF_MAX_S = 16.0
 PING_S = 20.0          # keepalive interval
 CONNECT_TIMEOUT_S = 5.0
 
-_lock = threading.Lock()
+_lock = threading.RLock()   # reentrant: api_loop holds the lock while calling _store()
 _entities = {}   # entity_id -> {group, type, name, state, attrs}
 _device = {}
 _conn = {"status": "connecting", "detail": "", "next_retry_in": None, "since": None}

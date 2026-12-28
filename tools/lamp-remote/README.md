@@ -13,7 +13,7 @@ python3 -m venv .venv        # optional; start.sh picks up an existing .venv aut
 pip install -r requirements.txt
 ```
 
-Create the config: `config.local.yaml` next to `app.py` (git-ignored, never lands in the repo):
+Create the config: copy `config.example.yaml` to `config.local.yaml` next to `app.py` (git-ignored, never lands in the repo) and fill in the real values:
 
 ```yaml
 lamp:
@@ -38,3 +38,11 @@ Then open the browser at `http://127.0.0.1:8080` (port per `ui.port`). Log: `lam
 The UI shows all entities grouped by function, each card with its full raw fields (all attributes as key/value, unfiltered), the complete device info, below the cards an event log of all state transitions (recorded server-side with timestamps, so even a press shorter than the poll interval is captured) for USB-C button diagnosis, a collapsible raw JSON dump of the complete state, and a device log stream (only if `logger` is enabled in the firmware YAML).
 
 The app starts only with a valid `config.local.yaml` and otherwise aborts with a clear error message (see `lamp-remote.log`). Nothing is hardcoded; the app is portable and starts from any working directory.
+
+## Smoke test (no lamp needed)
+
+```bash
+python3 test_smoke.py
+```
+
+Runs without third-party packages (flask/yaml/aioesphomeapi are stubbed): verifies config loading, entity grouping, the server-side event log, the index page and the command endpoint.

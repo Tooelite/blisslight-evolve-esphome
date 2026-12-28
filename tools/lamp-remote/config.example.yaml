@@ -1,0 +1,11 @@
+# Lamp Remote - example config.
+# Copy to config.local.yaml next to app.py and fill in the real values.
+# config.local.yaml is git-ignored and never committed.
+lamp:
+  host: 192.168.x.x          # IP of the lamp on the WLAN
+  port: 6053
+  api_key: "INSERT_32_BYTE_KEY_BASE64_HERE"   # value of api.encryption.key from the ESPHome YAML
+ui:
+  host: 127.0.0.1            # bind the web UI locally only
+  port: 8080
+  poll_ms: 500
