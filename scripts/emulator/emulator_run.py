@@ -1,0 +1,609 @@
+#!/usr/bin/env python3
+"""Small config reader and direct launcher for the BK7231N emulator."""
+
+import argparse
+from contextlib import contextmanager
+import fcntl
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import time
+
+CONTAINER_SIZE = 0x118F70
+SCRIPT_PATH = Path(__file__).resolve()
+SCRIPT_DIR = SCRIPT_PATH.parent
+REPO_ROOT = SCRIPT_DIR.parent.parent
+CONFIG_PATH = SCRIPT_DIR / "config.yaml"
+TEMPLATE_PATH = SCRIPT_DIR / "config.example.yaml"
+PORTABLE_ROOT = SCRIPT_DIR / "emulator-tmp"
+RUNTIME = PORTABLE_ROOT / "runtime"
+KEY_ORDER = (
+    "app_image", "emulator_path", "emulator_args", "emulator_env",
+    "expect_sha256", "wall_seconds", "ready_seconds",
+)
+READY_MARKERS = (
+    "BK7231N app-only container:",
+    "Validated application and RBL-header CRC:",
+)
+ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+PLACEHOLDER = re.compile(r"\{[A-Za-z_][A-Za-z0-9_]*\}")
+PLAIN_SCALAR = re.compile(r"^[A-Za-z0-9_./:+-]+$")
+RUNTIME_FILES = {"process.json", "emulator.log", "scratch"}
+
+
+class RunError(Exception):
+    pass
+
+
+def absolute_path(value, base=None):
+    path = Path(os.path.expanduser(str(value)))
+    if not path.is_absolute():
+        path = (base or Path.cwd()) / path
+    return Path(os.path.abspath(path))
+
+
+def inside(path, directory):
+    return path == directory or directory in path.parents
+
+
+def parse_scalar(text):
+    text = text.strip()
+    if not text:
+        raise ValueError("empty value")
+    if text.startswith("'"):
+        if len(text) < 2 or not text.endswith("'"):
+            raise ValueError("invalid quoted scalar")
+        inner = text[1:-1]
+        if "'" in inner.replace("''", ""):
+            raise ValueError("invalid quoted scalar")
+        return inner.replace("''", "'")
+    if text[0] in "&*!|>@`":
+        raise ValueError("unsupported YAML scalar")
+    if text[0] in "[{\"":
+        return json.loads(text)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return text
+
+
+def read_config(path):
+    result = {}
+    section = None
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as error:
+        raise RunError("config.yaml is missing or unreadable") from error
+    for number, raw in enumerate(lines, 1):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        line = raw.strip()
+        key, separator, text = line.partition(":")
+        key = key.strip()
+        try:
+            if indent == 0:
+                section = None
+                if not separator or key not in KEY_ORDER or key in result:
+                    raise ValueError("invalid or duplicate top-level key")
+                if text.strip():
+                    result[key] = parse_scalar(text)
+                elif key == "emulator_env":
+                    result[key] = {}
+                    section = key
+                else:
+                    raise ValueError("missing value")
+            else:
+                if indent != 2 or section is None:
+                    raise ValueError("invalid indentation")
+                if (not separator or not ENV_KEY.fullmatch(key) or
+                        key in result[section]):
+                    raise ValueError("invalid or duplicate environment key")
+                result[section][key] = parse_scalar(text)
+        except ValueError as error:
+            raise RunError("{}:{}: invalid config format".format(path.name, number)) from error
+    if not result:
+        raise RunError("config.yaml is empty")
+    return result
+
+
+def format_scalar(value):
+    if value is None or type(value) in (bool, int, float):
+        return json.dumps(value)
+    if not isinstance(value, str):
+        raise RunError("config values must be scalars, lists, or the environment map")
+    if PLAIN_SCALAR.fullmatch(value) and value.lower() not in ("null", "true", "false"):
+        try:
+            json.loads(value)
+        except json.JSONDecodeError:
+            return value
+    return json.dumps(value, ensure_ascii=False)
+
+
+def dump_config(config):
+    if set(config) != set(KEY_ORDER):
+        raise RunError("config.yaml must contain exactly the documented keys")
+    lines = []
+    for key in KEY_ORDER:
+        value = config[key]
+        if key == "emulator_args":
+            lines.append("{}: {}".format(key, json.dumps(value, ensure_ascii=False)))
+        elif key == "emulator_env":
+            if not isinstance(value, dict):
+                raise RunError("emulator_env must be a map")
+            lines.append("emulator_env:")
+            for name in sorted(value):
+                lines.append("  {}: {}".format(name, format_scalar(value[name])))
+        else:
+            lines.append("{}: {}".format(key, format_scalar(value)))
+    return "\n".join(lines) + "\n"
+
+
+def write_atomic(path, data):
+    temporary = path.with_name("." + path.name + ".tmp")
+    descriptor = os.open(
+        temporary,
+        os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
+        0o600,
+    )
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+
+def write_config(path, config):
+    write_atomic(path, dump_config(config).encode("utf-8"))
+    path.chmod(0o600)
+
+
+def write_json(path, value):
+    write_atomic(path, (json.dumps(value, sort_keys=True) + "\n").encode("utf-8"))
+
+
+def read_json(path):
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise RunError("invalid or unreadable process record") from error
+    if not isinstance(value, dict):
+        raise RunError("invalid process record")
+    return value
+
+
+def validate_private_config(path):
+    info = path.lstat()
+    if (path.is_symlink() or not stat.S_ISREG(info.st_mode) or
+            info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077):
+        raise RunError(
+            "config.yaml must be a private regular file owned by the user; "
+            "run chmod 600 scripts/emulator/config.yaml"
+        )
+
+
+def read_local_config(required=True):
+    if not os.path.lexists(CONFIG_PATH):
+        if required:
+            raise RunError("config.yaml is missing; run setup.sh and configure app_image")
+        return {}
+    validate_private_config(CONFIG_PATH)
+    return read_config(CONFIG_PATH)
+
+
+def validate_settings(config, template):
+    args = config.get("emulator_args", template["emulator_args"])
+    configured_env = config.get("emulator_env", {})
+    if not isinstance(configured_env, dict):
+        raise RunError("emulator_env must be a map")
+    environment = dict(template["emulator_env"])
+    environment.update(configured_env)
+    if (not isinstance(args, list) or not args or
+            any(not isinstance(arg, str) or not arg or "\0" in arg for arg in args)):
+        raise RunError("emulator_args must be a non-empty array of strings")
+    if args.count("{app_image}") != 1:
+        raise RunError("emulator_args must contain exactly one {app_image} argument")
+    if not isinstance(environment, dict) or any(
+            not isinstance(key, str) or not ENV_KEY.fullmatch(key) or
+            not isinstance(value, str) or "\0" in value
+            for key, value in environment.items()):
+        raise RunError("emulator_env must contain string names and values")
+    maximum = environment.get("EMU_MAX_INSNS")
+    if not isinstance(maximum, str) or not maximum.isascii() or not maximum.isdigit():
+        raise RunError("EMU_MAX_INSNS must be a non-negative integer string")
+    limits = {}
+    for key in ("wall_seconds", "ready_seconds"):
+        value = config.get(key, template[key])
+        if type(value) is not int or value < 1:
+            raise RunError("{} must be a positive integer".format(key))
+        limits[key] = value
+    expected = config.get("expect_sha256", template["expect_sha256"])
+    if expected is not None:
+        if (not isinstance(expected, str) or len(expected) != 64 or
+                any(char not in "0123456789abcdefABCDEF" for char in expected)):
+            raise RunError("expect_sha256 must be null or 64 hexadecimal characters")
+        expected = expected.lower()
+    return args, environment, limits["wall_seconds"], limits["ready_seconds"], expected
+
+
+def prepare_input(value):
+    if not isinstance(value, str) or not value.strip():
+        raise RunError("app_image is missing or invalid in config.yaml")
+    try:
+        path = absolute_path(value, SCRIPT_DIR).resolve(strict=True)
+        info = path.stat()
+    except OSError as error:
+        raise RunError("app_image does not resolve to a readable file") from error
+    portable = absolute_path(PORTABLE_ROOT).resolve(strict=False)
+    if inside(path, REPO_ROOT) and not inside(path, portable):
+        raise RunError("repo-internal input must stay inside ignored emulator-tmp")
+    if inside(path, absolute_path(RUNTIME).resolve(strict=False)):
+        raise RunError("input must not be inside the runtime directory")
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+        raise RunError("input must be a regular file owned by the user")
+    if stat.S_IMODE(info.st_mode) & 0o077:
+        raise RunError("input must not be accessible by group or others")
+    if info.st_size != CONTAINER_SIZE:
+        raise RunError("input must be one complete BK7231N app container")
+    return path
+
+
+def prepare_emulator(value):
+    if not isinstance(value, str) or not value.strip():
+        raise RunError("emulator_path is missing; run setup.sh first")
+    try:
+        path = absolute_path(value, SCRIPT_DIR).resolve(strict=True)
+    except OSError as error:
+        raise RunError("emulator_path does not resolve") from error
+    if not path.is_file() or not os.access(path, os.X_OK):
+        raise RunError("emulator must be an executable file")
+    return path
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def portable_root(create):
+    if not os.path.lexists(PORTABLE_ROOT):
+        if not create:
+            return None
+        try:
+            PORTABLE_ROOT.mkdir(mode=0o700, exist_ok=False)
+        except FileExistsError:
+            pass
+    info = PORTABLE_ROOT.lstat()
+    if (PORTABLE_ROOT.is_symlink() or not stat.S_ISDIR(info.st_mode) or
+            info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700):
+        raise RunError("emulator-tmp must be a real directory owned by the user with mode 700")
+    return PORTABLE_ROOT.resolve(strict=True)
+
+
+def validate_runtime(path):
+    if path != RUNTIME:
+        raise RunError("invalid runtime path")
+    info = path.lstat()
+    if (path.is_symlink() or not stat.S_ISDIR(info.st_mode) or
+            info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700):
+        raise RunError("runtime must be a real directory owned by the user with mode 700")
+    return path
+
+
+@contextmanager
+def lifecycle_lock():
+    descriptor = os.open(SCRIPT_PATH, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        os.close(descriptor)
+
+
+def proc_details(pid):
+    try:
+        text = Path("/proc/{}/stat".format(pid)).read_text(encoding="utf-8")
+        fields = text.rsplit(") ", 1)[1].split()
+        return {"state": fields[0], "start_ticks": int(fields[19])}
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def process_record(pid):
+    details = proc_details(pid)
+    if details is None:
+        raise RunError("could not record emulator process identity")
+    return {"pid": int(pid), "start_ticks": details["start_ticks"]}
+
+
+def valid_record(record):
+    return (isinstance(record, dict) and type(record.get("pid")) is int and
+            type(record.get("start_ticks")) is int and record["pid"] > 1 and
+            record["start_ticks"] >= 0)
+
+
+def process_alive(record):
+    if not valid_record(record):
+        return False
+    details = proc_details(record["pid"])
+    if not details or details["start_ticks"] != record["start_ticks"] or details["state"] == "Z":
+        return False
+    try:
+        return os.getpgid(record["pid"]) == record["pid"]
+    except OSError:
+        return False
+
+
+def group_has_live_members(pgid):
+    try:
+        entries = list(Path("/proc").iterdir())
+    except OSError:
+        return True
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        try:
+            fields = (entry / "stat").read_text(encoding="utf-8").rsplit(") ", 1)[1].split()
+            if int(fields[2]) == pgid and fields[0] != "Z":
+                return True
+        except (OSError, IndexError, ValueError):
+            continue
+    return False
+
+
+def signal_group(record, signal_number):
+    if not valid_record(record):
+        raise RunError("invalid recorded process state")
+    details = proc_details(record["pid"])
+    if details and details["start_ticks"] != record["start_ticks"]:
+        raise RunError("process identity changed; refusing to signal it")
+    if not details and group_has_live_members(record["pid"]):
+        raise RunError("process leader is missing; refusing to signal a possibly reused group")
+    try:
+        os.killpg(record["pid"], signal_number)
+    except ProcessLookupError:
+        pass
+
+
+def stopped(record):
+    if not valid_record(record):
+        raise RunError("invalid recorded process state")
+    return not process_alive(record) and not group_has_live_members(record["pid"])
+
+
+def wait_stopped(record, timeout):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if stopped(record):
+            return True
+        time.sleep(0.05)
+    return stopped(record)
+
+
+def terminate(record):
+    for signal_number, grace in ((signal.SIGINT, 5), (signal.SIGTERM, 3), (signal.SIGKILL, 2)):
+        signal_group(record, signal_number)
+        if wait_stopped(record, grace):
+            return
+    raise RunError("emulator processes did not stop; runtime left unchanged")
+
+
+def cleanup_runtime(runtime):
+    validate_runtime(runtime)
+    unknown = [entry for entry in runtime.iterdir() if entry.name not in RUNTIME_FILES]
+    if unknown:
+        raise RunError("runtime contains unrecognised files; leaving it unchanged")
+    scratch = runtime / "scratch"
+    if os.path.lexists(scratch):
+        if scratch.is_symlink() or not scratch.is_dir():
+            raise RunError("runtime scratch must be a real directory")
+        shutil.rmtree(scratch)
+    for name in ("process.json", "emulator.log"):
+        try:
+            (runtime / name).unlink()
+        except FileNotFoundError:
+            pass
+    runtime.rmdir()
+
+
+def resolve(value, replacements):
+    for key, replacement in replacements.items():
+        value = value.replace("{" + key + "}", replacement)
+    if PLACEHOLDER.search(value):
+        raise RunError("unknown placeholder in emulator configuration")
+    return value
+
+
+def build_command(args, environment, source, emulator, runtime, wall_seconds):
+    timeout = shutil.which("timeout")
+    bwrap = "/usr/bin/bwrap"
+    if not timeout or not Path(bwrap).is_file() or not os.access(bwrap, os.X_OK):
+        raise RunError("timeout and /usr/bin/bwrap are required")
+    scratch = runtime / "scratch"
+    replacements = {
+        "app_image": str(source), "scratch": str(scratch), "runtime": str(runtime),
+    }
+    resolved_args = [resolve(argument, replacements) for argument in args]
+    resolved_env = {key: resolve(value, replacements) for key, value in environment.items()}
+    command = [
+        timeout, "--foreground", "--signal=INT", "--kill-after=5s",
+        "{}s".format(wall_seconds),
+        bwrap,
+        "--ro-bind", "/", "/",
+        "--ro-bind", str(source), str(source),
+        "--bind", str(scratch), str(scratch),
+        "--proc", "/proc", "--dev", "/dev",
+        "--unshare-net", "--unshare-pid", "--cap-drop", "ALL",
+        "--die-with-parent", "--chdir", str(scratch), str(emulator),
+    ]
+    command.extend(resolved_args)
+    return command, resolved_env
+
+
+def markers_present(path):
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return all(marker in text for marker in READY_MARKERS)
+
+
+def start():
+    with lifecycle_lock():
+        config = read_local_config()
+        template = read_config(TEMPLATE_PATH)
+        args, environment, wall_seconds, ready_seconds, expected = validate_settings(config, template)
+        source = prepare_input(config.get("app_image"))
+        emulator = prepare_emulator(config.get("emulator_path"))
+        actual = sha256_file(source)
+        if expected and not hmac.compare_digest(actual, expected):
+            raise RunError("input SHA-256 does not match the configured pin")
+        if not expected:
+            print("warning: input identity is unpinned", file=sys.stderr)
+        runtime = absolute_path(RUNTIME)
+        command, resolved_env = build_command(
+            args, environment, source, emulator, runtime, wall_seconds,
+        )
+        portable_root(True)
+        if os.path.lexists(runtime):
+            raise RunError("runtime already exists; run stop first")
+        log_path = runtime / "emulator.log"
+        descriptor = None
+        process = None
+        record = None
+        created = False
+        try:
+            runtime.mkdir(mode=0o700, exist_ok=False)
+            created = True
+            scratch = runtime / "scratch"
+            scratch.mkdir(mode=0o700)
+            descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            process = subprocess.Popen(
+                command, cwd=scratch, stdin=subprocess.DEVNULL,
+                stdout=descriptor, stderr=subprocess.STDOUT,
+                env=resolved_env, start_new_session=True, close_fds=True,
+            )
+            record = process_record(process.pid)
+            write_json(runtime / "process.json", record)
+            deadline = time.monotonic() + ready_seconds
+            while time.monotonic() < deadline:
+                if markers_present(log_path) and process_alive(record):
+                    print("Emulator started; isolated runtime is ready.")
+                    return
+                if process.poll() is not None:
+                    raise RunError("emulator exited before start acceptance")
+                time.sleep(0.05)
+            raise RunError("timed out waiting for loader validation")
+        except Exception as error:
+            try:
+                if process is not None:
+                    record = record or process_record(process.pid)
+                    terminate(record)
+                if created:
+                    cleanup_runtime(runtime)
+            except Exception as cleanup_error:
+                raise RunError("{}; cleanup also failed: {}".format(error, cleanup_error)) from error
+            raise
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
+
+
+def stop():
+    with lifecycle_lock():
+        if portable_root(False) is None or not os.path.lexists(RUNTIME):
+            print("Emulator is not running; no runtime present.")
+            return
+        runtime = validate_runtime(absolute_path(RUNTIME))
+        record = read_json(runtime / "process.json")
+        terminate(record)
+        cleanup_runtime(runtime)
+        print("Emulator stopped; private runtime removed.")
+
+
+def check_idle():
+    if os.path.lexists(RUNTIME):
+        raise RunError("emulator runtime exists; run stop.sh before setup.sh")
+
+
+def register(emulator_value, app_image=None):
+    emulator = prepare_emulator(emulator_value)
+    if os.path.lexists(CONFIG_PATH):
+        info = CONFIG_PATH.lstat()
+        if CONFIG_PATH.is_symlink() or not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+            raise RunError("config.yaml must be a regular file owned by the user")
+        CONFIG_PATH.chmod(0o600)
+    config = read_local_config(required=False)
+    template = read_config(TEMPLATE_PATH)
+    try:
+        emulator_setting = str(emulator.relative_to(SCRIPT_DIR))
+    except ValueError:
+        emulator_setting = str(emulator)
+    config["emulator_path"] = emulator_setting
+    if app_image is not None:
+        image = prepare_input(app_image)
+        try:
+            image_setting = str(image.relative_to(SCRIPT_DIR))
+        except ValueError:
+            image_setting = str(image)
+        config["app_image"] = image_setting
+    for key in KEY_ORDER:
+        config.setdefault(key, template[key])
+    configured_env = config.get("emulator_env", {})
+    if not isinstance(configured_env, dict):
+        raise RunError("emulator_env must be a map")
+    config["emulator_env"] = dict(template["emulator_env"])
+    config["emulator_env"].update(configured_env)
+    validate_settings(config, template)
+    write_config(CONFIG_PATH, config)
+    print("Emulator and local YAML configuration are ready.")
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(prog="emulator-run")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("start")
+    commands.add_parser("stop")
+    commands.add_parser("check-idle")
+    register_parser = commands.add_parser("register")
+    register_parser.add_argument("--emulator", required=True)
+    register_parser.add_argument("--app-image")
+    args = parser.parse_args()
+    try:
+        if args.command == "start":
+            start()
+        elif args.command == "stop":
+            stop()
+        elif args.command == "check-idle":
+            check_idle()
+        else:
+            register(args.emulator, args.app_image)
+        return 0
+    except RunError as error:
+        print("error: {}".format(error), file=sys.stderr)
+        return 1
+    except OSError as error:
+        print("error: {}".format(error.strerror or "operating-system operation failed"), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

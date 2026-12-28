@@ -92,13 +92,12 @@ else
     emulator_require_commands \
         python3 flock make "$CXX_COMMAND" grep mkdir chmod uname || exit 1
 fi
-emulator_require_yaml || exit 1
 
 # The Python lifecycle takes the same advisory lock on this inode. Setup,
 # start, and stop cannot overlap; setup also refuses every existing runtime.
-exec 9<"$SCRIPT_DIR/emulator_lamp.py"
+exec 9<"$SCRIPT_DIR/emulator_run.py"
 flock -x 9
-python3 "$SCRIPT_DIR/emulator_lamp.py" _check-idle
+python3 "$SCRIPT_DIR/emulator_run.py" check-idle
 
 if [ -L "$TMP_DIR" ]; then
     printf 'error: emulator-tmp must not be a symlink\n' >&2
@@ -145,9 +144,9 @@ if [ -n "$STAGING" ]; then
 fi
 
 if [ -n "$APP_IMAGE" ]; then
-    python3 "$SCRIPT_DIR/emulator_lamp.py" _register --emulator "$DIRECTORY/bekensim" --app-image "$APP_IMAGE"
+    python3 "$SCRIPT_DIR/emulator_run.py" register --emulator "$DIRECTORY/bekensim" --app-image "$APP_IMAGE"
 else
-    python3 "$SCRIPT_DIR/emulator_lamp.py" _register --emulator "$DIRECTORY/bekensim"
+    python3 "$SCRIPT_DIR/emulator_run.py" register --emulator "$DIRECTORY/bekensim"
 fi
 trap - EXIT
 printf 'Emulator setup, build, and local configuration completed.\n'
