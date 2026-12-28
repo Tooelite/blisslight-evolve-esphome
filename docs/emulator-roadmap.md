@@ -27,6 +27,7 @@ A local rebuild, synthetic API server, boot banner, DHCP lease or live PID does 
 | Bootloader, OTA and YAML | App-only input cannot validate these areas. Composite boot, exact-byte UF2 gate and YAML comparison are not implemented. | Schedule phases 6a, 6c and the full 6b gate after phase 4; the minimum 6b gate is required before any OTA. |
 | Long-duration stability | Only short bounded smokes exist. Long-run instruction accounting and sustained RTOS/ESPHome behavior remain unproven. | After phase 4, run a bounded long-duration test and record duration, instructions, resets/errors and cleanup. |
 | Radio and physical hardware | Real radio performance and physical behavior are not established by the emulator smoke. | Keep radio and hardware validation separate. |
+| USB-C button YAML | The `star_button` entity ("Star Button", `binary_sensor` GPIO14, `INPUT_PULLDOWN_16`, `inverted: false`) is the current firmware hypothesis; the temporary active-low edit of 2026-12-27 was reverted. | Run the [USB-C button YAML validation](#usb-c-button-yaml-validation-open-todo) todo. |
 
 Implemented commands:
 
@@ -254,3 +255,13 @@ The working reference configures GPIO14 as `INPUT_PULLDOWN_16` with `inverted: f
 A simulated press does not establish the physical USB-C power or signal path and does not change the lamp-function exclusion. Verify the entity and its behavior, then check the cable, receptacle, GPIO14 signal path and hardware variant separately. See [USB-C power-cable button](wiring.md#usb-c-power-cable-button-important) and [firmware pin assignments](wiring.md#firmware-pin-assignments).
 
 The cable-button assembly also contains an LED. GPIO15 (`P15`, module pin 21) is an unverified candidate for its drive line; the [Tuya CBU datasheet](https://developer.tuya.com/en/docs/iot/cbu-module-datasheet?id=Ka07pykl5dk4u) documents P15 only as a common GPIO reusable as SPI_CS. Observing configured GPIOs in a stock-application run would not validate the physical LED.
+
+## USB-C button YAML validation (open todo)
+
+Scope: the USB-C power-cable button only. The physical cable path is unmeasured; this todo validates the firmware/YAML side, not the cable.
+
+1. **Check the lamp image for faulty button YAML.** Compare the button block of the flashed image against the archived reference YAML and the repo YAML (`firmware/esphome/galaxy-evolve-v0.3-dev.yaml`: `binary_sensor` `star_button`, `pin.number: GPIO14`, `mode: INPUT_PULLDOWN_16`, `inverted: false`, plus the `on_multi_click` timings). Confirm that no active-low/`inverted` leftover from the reverted 2026-12-27 template edit is present in the image, and that entity name, pin, mode and timings are internally consistent. Use the phase 6c YAML-comparison procedure for the image-side comparison.
+2. **Derive the correct YAML syntax from the CBU documentation.** Cross-check the pin choice and mode against the [Tuya CBU module datasheet](https://developer.tuya.com/en/docs/iot/cbu-module-datasheet?id=Ka07pykl5dk4u) (module pinout: which module pin is GPIO14, what P15 is documented as) instead of assuming the mapping. The correct `pin`/`mode`/`inverted` combination must come from the CBU documentation plus the reference YAML, not from forum shorthand.
+3. **Plausibilize the Elektroda/OpenBeken findings.** Assess whether the same-model reports (cable button on GPIO14 under OpenBeken and ESPHome, links above) are internally consistent and error-free, and whether they apply to this project's cable, receptacle and PCB variant. Until steps 1 and 2 confirm them, they remain an unverified hypothesis and must not drive pin or pull-up/pull-down changes.
+
+No YAML, pin or pull-up/pull-down change may be made from emulator results or forum findings alone; see [USB-C power-cable button](wiring.md#usb-c-power-cable-button-important).
