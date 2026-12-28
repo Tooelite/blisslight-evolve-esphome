@@ -21,6 +21,7 @@ Usage:
 --existing-dir only builds an existing patched tree; it never changes source,
 cleans, stashes, resets or applies the patch. --force passes -B to make.
 Both modes register the binary privately so start.sh needs no export.
+Missing configuration is created automatically; repeated setup is idempotent.
 EOF
 }
 

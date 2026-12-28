@@ -42,6 +42,8 @@ This mode only creates or updates build artifacts. It requires the app-only load
 
 Both build modes register the emulator in `${XDG_CONFIG_HOME:-$HOME/.config}/blisslight-evolve-esphome/emulator.json`. The configuration directory has mode `700` and the file mode `600`. Only the emulator location is registered; no app image, image hash, credentials, or runtime path is stored there.
 
+On a clean system, `setup.sh` creates a missing configuration directory and file automatically; no manual directory creation or file editing is required. Repeating setup is idempotent and updates the same registration. The lifecycle suite covers this fresh-system provisioning, repeated setup, and the subsequent start without an export.
+
 ## Input contract
 
 `start.sh` accepts one complete encoded BK7231N LibreTiny app container of exactly `0x118F70` bytes. It is not a UF2 file, a renamed UF2, a partial dump, or a complete flash image.
@@ -99,6 +101,6 @@ If a process identity changed, processes remain alive, or unrecognised files app
 PYTHONDONTWRITEBYTECODE=1 python3 scripts/emulator/tests/test_lifecycle.py -v
 ```
 
-The tests use a harmless fake emulator with real Bubblewrap isolation and temporary public inputs. They cover private registration, start without an export or emulator option, missing-registration handling, start/readiness, duplicate-start rejection, wrong-hash rejection, input permissions, wall-time limits, process-group cleanup, runtime removal, and idempotent stop. They do not execute private firmware and are not a substitute for the loader's synthetic fixture suite or the roadmap's lamp-function acceptance.
+The tests use a harmless fake emulator with real Bubblewrap isolation and temporary public inputs. They cover fresh-system configuration provisioning, idempotent repeated setup, private registration, start without an export or emulator option, missing-registration handling, start/readiness, duplicate-start rejection, wrong-hash rejection, input permissions, wall-time limits, process-group cleanup, runtime removal, and idempotent stop. They do not execute private firmware and are not a substitute for the loader's synthetic fixture suite or the roadmap's lamp-function acceptance.
 
 See [Emulator-assisted firmware diagnosis](emulator.md) and the [emulator roadmap](emulator-roadmap.md) for evidence boundaries and the remaining API/GPIO acceptance order.

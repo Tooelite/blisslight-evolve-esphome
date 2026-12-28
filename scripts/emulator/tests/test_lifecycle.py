@@ -17,11 +17,17 @@ SCRIPT_DIR = Path(__file__).resolve().parent.parent
 START = SCRIPT_DIR / "start.sh"
 STOP = SCRIPT_DIR / "stop.sh"
 HELPER = SCRIPT_DIR / "emulator_lamp.py"
+SETUP = SCRIPT_DIR / "setup.sh"
 CONTAINER_SIZE = 0x118F70
 
 FAKE_EMULATOR = """#!/usr/bin/python3
 import signal
+import sys
 import time
+
+if "--help" in sys.argv:
+    print("--app-only")
+    raise SystemExit(0)
 
 running = True
 def stop(_signum, _frame):
@@ -102,6 +108,18 @@ class LifecycleTest(unittest.TestCase):
     def register_emulator(self):
         return self.run_script(HELPER, "_register", "--emulator", self.emulator)
 
+    def make_fake_source(self):
+        source = self.temp / "source"
+        (source / "src" / "beken").mkdir(parents=True)
+        (source / "src" / "beken" / "beken_app_only.cpp").write_text(
+            "/* public setup fixture */\n", encoding="utf-8"
+        )
+        (source / "Makefile").write_text(
+            ".PHONY: cli tests\ncli:\n\t@:\ntests:\n\t@:\n", encoding="utf-8"
+        )
+        shutil.copy2(self.emulator, source / "bekensim")
+        return source
+
     def record_process_groups(self):
         state = json.loads((self.runtime / "state.json").read_text(encoding="utf-8"))
         supervisor = json.loads((self.runtime / "supervisor.json").read_text(encoding="utf-8"))
@@ -150,6 +168,28 @@ class LifecycleTest(unittest.TestCase):
         config_file = config_dir / "emulator.json"
         self.assertEqual(stat.S_IMODE(config_dir.stat().st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(config_file.stat().st_mode), 0o600)
+
+        started = self.start(with_emulator_option=False)
+        self.assertEqual(started.returncode, 0, started.stderr)
+        self.record_process_groups()
+        stopped = self.run_script(STOP, "--runtime", self.runtime)
+        self.assertEqual(stopped.returncode, 0, stopped.stderr)
+        self.assertFalse(self.runtime.exists())
+
+    @unittest.skipUnless(shutil.which("make"), "make is required")
+    def test_setup_provisions_empty_config_and_is_idempotent(self):
+        source = self.make_fake_source()
+        self.assertFalse(self.config_home.exists())
+        for _ in range(2):
+            result = self.run_script(SETUP, "--existing-dir", source, "--jobs", "2")
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+        config_dir = self.config_home / "blisslight-evolve-esphome"
+        config_file = config_dir / "emulator.json"
+        self.assertEqual(stat.S_IMODE(config_dir.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(config_file.stat().st_mode), 0o600)
+        config = json.loads(config_file.read_text(encoding="utf-8"))
+        self.assertEqual(config["emulator"], str((source / "bekensim").resolve()))
 
         started = self.start(with_emulator_option=False)
         self.assertEqual(started.returncode, 0, started.stderr)
