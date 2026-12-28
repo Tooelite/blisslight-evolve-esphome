@@ -48,7 +48,8 @@ Zielgeraet: Debian-Desktop mit XFCE.
 
 - Start/Stop ueber zwei kleine Shell-Skripte neben der App: `./start.sh` startet `app.py` im Hintergrund (PID in `lamp-remote.pid`), `./stop.sh` stoppt ueber die PID-Datei. Beide sind aus jedem Verzeichnis aufrufbar. Keine manuellen Befehle noetig; Desktop-Icon/Starter ist als spaeterer Schritt vorgesehen.
 - Kein Overengineering beim Start: startet die App nur, wenn `config.local.yaml` korrekt ist, sonst bricht sie mit klarer Fehlermeldung ab. Keine zusaetzlichen Filesystem- oder Umgebungschecks in den Skripten.
-- Webserver/Anzeige: Flask bindet nur `127.0.0.1` (Port aus Config), Browser oeffnet `http://127.0.0.1:<ui.port>`; kein Autostart des Browsers, kein Kiosk.
+- Webserver/Anzeige: Flask (kein zusaetzliches UI-Framework, vanilla JS mit `fetch()`-Polling als einzigem "AJAX"), bindet nur `127.0.0.1`, Default-Port `ui.port: 8080` (in der YAML aenderbar). Browser oeffnet `http://127.0.0.1:<ui.port>`; kein Autostart des Browsers, kein Kiosk.
+- Preflight im `start.sh` (portabler Start): prueft `python3` und die Pakete `aioesphomeapi`, `flask`, `pyyaml`; ein vorhandener `.venv` neben der App wird automatisch verwendet. Sonst klare Fehlermeldung und Abbruch - die App startet nur bei korrekter `config.local.yaml`.
 
 ## Abgrenzung
 
