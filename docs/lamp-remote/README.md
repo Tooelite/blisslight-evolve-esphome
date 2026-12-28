@@ -9,15 +9,15 @@ Hilfsapp fuer den Debian-Laptop: pollt die Lampe staendig ueber die verschluesse
 
 ## Architektur (Skizze)
 
-- Python 3 auf dem Debian-Laptop, Pakete: `aioesphomeapi`, `flask`.
+- Python 3 auf dem Debian-Laptop, Pakete: `aioesphomeapi`, `flask`, `pyyaml`.
 - Hintergrund-Thread: `APIClient(host, port, noise_psk=api_key)`, `connect()`, `device_info()`, `list_entities()`, `subscribe_states()`; Reconnect mit Backoff.
 - Webserver auf `127.0.0.1` nur lokal: `GET /api/state` (Snapshot aller Entities, UI pollt alle 500 ms), `POST /api/command` (ESPHome-Service-Call, z. B. `light.turn_on` mit `brightness`, `fan.set_speed`).
-- Config `config.local.ini` neben der App (git-ignored, nie im Repo): `host`, `port`, `api_key` (base64, 32 Bytes; wird beim Start validiert).
+- Config `config.local.yaml` neben der App (git-ignored, nie im Repo), per `Path(__file__).parent` aufgeloest, damit die App aus jedem Verzeichnis startet. Keys: `lamp.host`, `lamp.port`, `lamp.api_key` (base64, 32 Bytes; wird beim Start validiert), `ui.host`, `ui.port`, `ui.poll_ms`. Keine Werte sind hartcodiert.
 
 ## Sicherheit
 
 - API-Key liegt ausschliesslich in der lokalen, git-ignored Config-Datei; wird nie geloggt.
-- Web-UI bindet nur an `127.0.0.1`; kein Zugriff aus dem Netz.
+- Web-UI bindet nur an `127.0.0.1` (konfigurierbar, Default lokal); kein Zugriff aus dem Netz.
 - Keine Credentials in Logs oder im Repo.
 
 ## Offene Punkte / Ausblick
@@ -26,6 +26,23 @@ Hilfsapp fuer den Debian-Laptop: pollt die Lampe staendig ueber die verschluesse
 - Entitaeten gruppieren/benennen je Modell (Evolve: Star Light/Star Laser/Star Motor; SK20: SK20 Light/Laser/Motor).
 - Button-Events live loggen (hilfreich fuer die USB-C-Button-Untersuchung in der [Emulator-Roadmap](evolve/emulator-roadmap.md)).
 - Optional: read-only Modus (nur Anzeige, keine Service-Calls).
+
+
+## Eckdaten (Interview 2026-12-29)
+
+Zielgeraet: Debian-Desktop mit XFCE.
+
+| Eckdatum | Festlegung |
+| --- | --- |
+| Start | manuell per Terminal oder Desktop-Icon (kein Autostart, kein Kiosk) |
+| Anzeige | normales Browser-Fenster auf dem XFCE-Desktop, kein Vollbild |
+| Zielgeraet | erst eine Lampe (Evolve, fester Host in der Config); Mehrere Lampen spaeter |
+| Umfang | Fernbedienung aktiv: Live-Anzeige plus Schalten (Licht/Laser/Motor/Switches, Helligkeit, Speed) |
+| API-Zugriff | ESPHome Native API, TCP 6053, 32-Byte-Key als `noise_psk` |
+| Netz | Web-UI bindet nur `127.0.0.1`, kein externer Zugriff |
+| Config | YAML-Datei (`config.local.yaml`) neben der App, git-ignored; nichts hartcodiert |
+| Portabilitaet | App laeuft aus jedem Arbeitsverzeichnis (Config-Pfad wird relativ zur App aufgeloest) |
+| Desktop-Starter/Icons | spaeter, bewusst noch nicht Teil des Konzepts |
 
 ## Abgrenzung
 
