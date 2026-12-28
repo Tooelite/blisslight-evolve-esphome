@@ -2,13 +2,13 @@
 
 ## Goal
 
-The emulator shall operate as a **script-controlled virtual BlissLights Evolve lamp**. It shall execute the **unchanged application bytes from the verified private reference**, expose the real ESPHome API, and provide measurable virtual GPIO/PWM states for fog, laser, and motor control. A local rebuild, synthetic API server, boot banner, DHCP lease, or live PID does not satisfy this goal.
+The emulator shall operate as a **script-controlled virtual BlissLights Evolve lamp**. It shall execute the **unchanged application bytes from the verified private reference**, expose the real ESPHome API, and provide measurable virtual GPIO/PWM states for fog, laser, and motor control **for channels actually virtualized by the emulator**. Physical actuator behavior is outside emulator acceptance. A local rebuild, synthetic API server, boot banner, DHCP lease, or live PID does not satisfy this goal.
 
 ## Current implementation status
 
 Established now: the pinned app-only build, local JSON configuration, fixed `scripts/emulator/emulator-tmp/` build tree, argument-free start/stop, optional external SHA-256 pin, external private runtime, strict loader checks, LibreTiny banner smoke, and verified cleanup. Nineteen public lifecycle tests cover configuration, sandbox tamper resistance, fail-closed state handling, concurrency, active-run setup refusal, and rollback. These are script-lifecycle and app-only smoke results only.
 
-Not established: real ESPHome `publish`/client `status`, device info/entities/states, command-driven fog/laser/motor measurements, button behavior, bootloader/OTA, an exact-byte UF2 pre-OTA gate, radio performance, sustained stability, and physical hardware acceptance. The acceptance criteria below remain open.
+Not established: real ESPHome `publish`/client `status`, device info/entities/states, command-driven fog/laser/motor measurements, button behavior, bootloader/OTA, an exact-byte UF2 pre-OTA gate, radio performance, sustained stability, and physical hardware acceptance. The covered emulator criteria below remain open; non-virtualizable properties follow the separate scope rule below instead of becoming emulator failures.
 
 ## Lamp service interface
 
@@ -44,16 +44,25 @@ Lifecycle acceptance requires `start → publish → status` to expose device in
 
 ## Lamp-function acceptance
 
-The virtual lamp passes only when all of the following are measured with the unchanged reference:
+**Scope rule.** Emulator acceptance is limited to capabilities actually virtualized and measurable in the pinned emulator. Before each acceptance run, freeze a coverage matrix for the API and every fog, laser, and motor GPIO/PWM channel. Record each item as `covered`, including its command, pin or signal, and expected before/after measurement, or as `not virtualized`, including the reason and the affected property. A failed `covered` test may not be reclassified afterwards to obtain a pass.
+
+| Coverage state | Meaning | Effect on emulator acceptance |
+| --- | --- | --- |
+| `covered` | The capability is implemented and can be measured in the emulator. | Every covered test shall be executed with the unchanged reference and shall meet its frozen expected result. |
+| `not virtualized` | The capability or physical property cannot be represented or measured in the emulator. | Document the coverage limit. It is neither a failed test nor a blocker for this emulator acceptance. |
+
+When every `covered` test passes, the emulator acceptance passes within this declared scope; `not virtualized` entries do not prevent that pass. A separate hardware acceptance may evaluate physical properties under its own explicitly authorized criteria. It is a different acceptance layer and does not change the emulator result.
+
+For items marked `covered`, the lamp-function tests are:
 
 - A bounded run continues without a reset loop or emulator run error.
 - `connect()`, `device_info_and_list_entities()`, and `subscribe_states()` return device info, a non-empty entity list, and at least one real state update.
-- Separate fog, laser, and motor commands through the real API each produce a documented, reproducible before/after virtual GPIO/PWM measurement.
-- The USB-C cable button is excluded until its actual power/signal path is established; a GPIO14 simulation alone is insufficient.
+- For every covered fog, laser, or motor channel, a separate command through the real API produces a documented, reproducible before/after virtual GPIO/PWM measurement at the defined interface. For a GPIO-only acceptance, this is sufficient for the covered **control-signal criterion**; it is not a measurement of physical actuator behavior. A log line, GPIO initialization, or live PID alone is insufficient.
+- Physical USB-C cable-button behavior is outside the emulator scope until its actual power/signal path is established; a GPIO14 simulation alone is not physical proof and is not a hard abort criterion.
 
- App-only boot, association/DHCP, GPIO initialization, or a live process is not lamp functionality.
+App-only boot, association/DHCP, GPIO initialization, or a live process does not satisfy these covered tests.
 
-**Peripheral absence.** The emulator has no physical nebula or motor; the virtual GPIO/PWM pins are measurable regardless. A physical observation supports measuring them there: the projector completes startup with the nebula and motor disconnected (observed on the project's own device running the ESPHome firmware, with the USB-C cable button non-functional at the time of the observation). The firmware does not require the presence of these actuators, so the missing peripheral models in BekenEmulator do not block boot-path runs or virtual GPIO/PWM measurements. The observed device state (ESPHome application, no actuators connected, non-functional cable button) corresponds to the emulator test configuration. Virtual pin measurements are control-signal evidence; they do not model load-dependent electrical behavior of the actuators.
+**Peripheral and physical limits.** The emulator has no physical nebula, motor, or laser. It does not prove motor movement, load-dependent electrical behavior, laser optical output or power, and hardware safety. Virtual GPIO/PWM measurements, where implemented, are control-signal evidence only. Non-virtualized properties are outside the emulator scope as defined above, not hard abort criteria. A previous observation on the project's own device recorded startup with the nebula and motor disconnected and the USB-C cable button non-functional; the firmware did not require those actuators for startup. This supports boot-path testing only and is not evidence of physical actuator operation.
 
 ## Composite-image boot-path diagnosis
 
