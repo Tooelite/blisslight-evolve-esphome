@@ -35,6 +35,6 @@ ui:
 
 Then open the browser at `http://127.0.0.1:8080` (port per `ui.port`). Log: `lamp-remote.log`.
 
-The UI shows all entities grouped by function and, below the cards, a button event log (timestamped press/release transitions) for USB-C button diagnosis.
+The UI shows all entities grouped by function, each card with its full raw attributes (key/value, unfiltered), below the cards a button event log (timestamped press/release transitions) for USB-C button diagnosis, and a collapsible raw JSON dump of the complete state.
 
 The app starts only with a valid `config.local.yaml` and otherwise aborts with a clear error message (see `lamp-remote.log`). Nothing is hardcoded; the app is portable and starts from any working directory.

@@ -98,7 +98,6 @@ def _store(e):
             "updated": time.strftime("%H:%M:%S"),
             "attrs": dict(e.raw_state.attributes),
         }
-        _entities[e.key]["attrs"].pop("supported_color_modes", None)
 
 
 async def api_loop():
@@ -163,6 +162,7 @@ INDEX_HTML = """<!doctype html>
  h2{font-size:1em;color:#9ecbff;margin:1em 0 .2em}
  #feedback{font-size:.85em;min-height:1.2em}
  #btnlog{white-space:pre-line;font-size:.8em;max-height:10em;overflow-y:auto}
+ pre{font-size:.75em;max-height:16em;overflow:auto;background:#1a1a1a;padding:.5em;border-radius:6px}
 </style>
 </head>
 <body>
@@ -172,6 +172,7 @@ INDEX_HTML = """<!doctype html>
 <div id="cards"></div>
 <h2>Button event log (USB-C diagnosis)</h2>
 <div id="btnlog" class="muted"></div>
+<details><summary>Raw state (full JSON: all entities, all attributes)</summary><pre id="raw"></pre></details>
 <script>
 const fmt = s => (s===undefined||s===null)?"-":s;
 const groupTitles = {button:'Cable button', nebula:'Nebula', laser:'Laser', motor:'Motor', light:'Lights', fan:'Fan', switch:'Switches', other:'Other'};
@@ -224,10 +225,14 @@ async function refresh(){
       } else if(e.type==='switch'){
         html += `<div class="row"><span></span><button class="${on?'':'off'}" onclick="cmd('${id}','switch.${on?'turn_off':'turn_on'}')">${on?'Off':'On'}</button></div>`;
       }
+      for(const [k,v] of Object.entries(e.attrs||{}).sort((a,b)=>a[0].localeCompare(b[0]))){
+        html += `<div class="row muted"><span>${k}</span><span>${typeof v==='object'?JSON.stringify(v):String(v)}</span></div>`;
+      }
       card.innerHTML = html; host.appendChild(card);
     }
   }
   document.getElementById('btnlog').textContent = btnEvents.join('\n');
+  document.getElementById('raw').textContent = JSON.stringify(d, null, 1);
 }
 async function cmd(entity_id, service, data={}){
   await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},
