@@ -10,3 +10,14 @@ emulator_env:
 expect_sha256: null
 wall_seconds: 300
 ready_seconds: 15
+# Optional network section (roadmap phases 1-2). Uncomment and fill in to attach
+# a virtual Wi-Fi peer and publish the lamp API on host loopback. Without this
+# section, start keeps the isolated --unshare-net network namespace.
+# network:
+#   mode: host              # host only; lan requires the separate phase 5 proxy
+#   host_address: 127.0.0.1 # loopback in host mode
+#   port: 6053               # published on host loopback as LPORT:DPORT
+#   wifi_role: auto         # auto, sta or ap
+#   wifi_ssid: null
+#   wifi_passphrase: null   # WPA2 passphrase, 8-63 chars; needs wifi_ssid
+

@@ -98,6 +98,14 @@ emulator_env:
 expect_sha256: null
 wall_seconds: 300
 ready_seconds: 15
+# Optional network section; see below. Without it, start keeps --unshare-net.
+# network:
+#   mode: host
+#   host_address: 127.0.0.1
+#   port: 6053
+#   wifi_role: auto
+#   wifi_ssid: null
+#   wifi_passphrase: null
 ```
 
 | Key | Purpose |
@@ -112,7 +120,23 @@ ready_seconds: 15
 
 Available placeholders are `{app_image}`, `{scratch}` and `{runtime}`. Unknown placeholders are rejected.
 
-Supported configuration format: seven top-level keys, an inline JSON-style `emulator_args` list and a two-space-indented `emulator_env` map. Full-line comments are supported; inline comments are not. Unknown keys, duplicate keys and deeper nesting are rejected. This is not a general YAML implementation.
+Supported configuration format: seven required top-level keys, an inline JSON-style `emulator_args` list, a two-space-indented `emulator_env` map and an optional two-space-indented `network` map. Full-line comments are supported; inline comments are not. Unknown keys, duplicate keys and deeper nesting are rejected. This is not a general YAML implementation.
+
+### Optional network section
+
+Without a `network` section, start keeps the isolated `--unshare-net` network namespace and publishes nothing. With one, start shares the host network namespace, attaches the configured virtual Wi-Fi peer and publishes the lamp API on host loopback:
+
+| Key | Purpose |
+| --- | --- |
+| `network.mode` | `host` only. `lan` is rejected until the separate phase 5 LAN proxy exists. |
+| `network.host_address` | Loopback address in host mode, default `127.0.0.1`. |
+| `network.port` | TCP port published as `LPORT:DPORT` on the host address, default `6053`. If the port is unavailable, start fails before launch. |
+| `network.wifi_role` | `auto`, `sta` or `ap` for the virtual peer, default `auto`. |
+| `network.wifi_ssid` | SSID of the virtual peer, `null` for no peer. |
+| `network.wifi_passphrase` | WPA2 passphrase (8 to 63 characters); requires `wifi_ssid`. |
+
+> [!WARNING]
+> Host mode shares the host network namespace and needs an explicitly approved host-only path. The Wi-Fi passphrase is passed on the emulator command line and is visible in the process list while the emulator runs; it is never written to logs or runtime files. `lan` mode, mDNS advertisement and `--net-out` are not implemented yet; see the [roadmap](emulator-roadmap.md).
 
 Use mode `600` for private files and mode `700` for `emulator-tmp/` and its runtime. Start uses the configured image directly read-only; it does not copy, rename, search for or assume an image. A missing config or invalid `app_image` aborts before runtime creation. Valid and invalid inputs are defined in the [diagnosis guide](emulator.md#choose-the-correct-input).
 

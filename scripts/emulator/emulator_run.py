@@ -6,12 +6,14 @@ from contextlib import contextmanager
 import fcntl
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -29,6 +31,10 @@ KEY_ORDER = (
     "app_image", "emulator_path", "emulator_args", "emulator_env",
     "expect_sha256", "wall_seconds", "ready_seconds",
 )
+NETWORK_KEYS = (
+    "mode", "host_address", "port", "wifi_role", "wifi_ssid", "wifi_passphrase",
+)
+WIFI_ROLES = ("auto", "sta", "ap")
 READY_MARKERS = (
     "BK7231N app-only container:",
     "Validated application and RBL-header CRC:",
@@ -93,11 +99,13 @@ def read_config(path):
         try:
             if indent == 0:
                 section = None
-                if not separator or key not in KEY_ORDER or key in result:
+                if not separator or (key not in KEY_ORDER and key != "network") or key in result:
                     raise ValueError("invalid or duplicate top-level key")
                 if text.strip():
+                    if key == "network":
+                        raise ValueError("network must be a map")
                     result[key] = parse_scalar(text)
-                elif key == "emulator_env":
+                elif key in ("emulator_env", "network"):
                     result[key] = {}
                     section = key
                 else:
@@ -105,9 +113,14 @@ def read_config(path):
             else:
                 if indent != 2 or section is None:
                     raise ValueError("invalid indentation")
-                if (not separator or not ENV_KEY.fullmatch(key) or
-                        key in result[section]):
-                    raise ValueError("invalid or duplicate environment key")
+                if section == "emulator_env":
+                    if (not separator or not ENV_KEY.fullmatch(key) or
+                            key in result[section]):
+                        raise ValueError("invalid or duplicate environment key")
+                else:
+                    if (not separator or key not in NETWORK_KEYS or
+                            key in result[section]):
+                        raise ValueError("invalid or duplicate network key")
                 result[section][key] = parse_scalar(text)
         except ValueError as error:
             raise RunError("{}:{}: invalid config format".format(path.name, number)) from error
@@ -130,7 +143,7 @@ def format_scalar(value):
 
 
 def dump_config(config):
-    if set(config) != set(KEY_ORDER):
+    if set(config) - {"network"} != set(KEY_ORDER):
         raise RunError("config.yaml must contain exactly the documented keys")
     lines = []
     for key in KEY_ORDER:
@@ -145,6 +158,14 @@ def dump_config(config):
                 lines.append("  {}: {}".format(name, format_scalar(value[name])))
         else:
             lines.append("{}: {}".format(key, format_scalar(value)))
+    network = config.get("network")
+    if network is not None:
+        if not isinstance(network, dict) or set(network) - set(NETWORK_KEYS):
+            raise RunError("network must be a map of documented keys")
+        lines.append("network:")
+        for key in NETWORK_KEYS:
+            if key in network:
+                lines.append("  {}: {}".format(key, format_scalar(network[key])))
     return "\n".join(lines) + "\n"
 
 
@@ -236,7 +257,44 @@ def validate_settings(config, template):
                 any(char not in "0123456789abcdefABCDEF" for char in expected)):
             raise RunError("expect_sha256 must be null or 64 hexadecimal characters")
         expected = expected.lower()
-    return args, environment, limits["wall_seconds"], limits["ready_seconds"], expected
+    return args, environment, limits["wall_seconds"], limits["ready_seconds"], expected, validate_network(config.get("network"))
+
+
+def validate_network(network):
+    if network is None:
+        return None
+    if not isinstance(network, dict) or set(network) - set(NETWORK_KEYS):
+        raise RunError("network must be a map of documented keys")
+    mode = network.get("mode", "host")
+    if mode != "host":
+        raise RunError('network.mode must be "host"; LAN publication is a later roadmap phase')
+    host_address = network.get("host_address", "127.0.0.1")
+    try:
+        loopback = ipaddress.ip_address(host_address).is_loopback
+    except ValueError:
+        loopback = False
+    if not isinstance(host_address, str) or not loopback:
+        raise RunError("network.host_address must be a loopback address in host mode")
+    port = network.get("port", 6053)
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise RunError("network.port must be an integer in 1..65535")
+    role = network.get("wifi_role", "auto")
+    if role not in WIFI_ROLES:
+        raise RunError("network.wifi_role must be one of: " + ", ".join(WIFI_ROLES))
+    ssid = network.get("wifi_ssid")
+    if ssid is not None and (not isinstance(ssid, str) or not ssid or "\0" in ssid):
+        raise RunError("network.wifi_ssid must be null or a non-empty string")
+    passphrase = network.get("wifi_passphrase")
+    if passphrase is not None:
+        if ssid is None:
+            raise RunError("network.wifi_passphrase requires network.wifi_ssid")
+        if (not isinstance(passphrase, str) or "\0" in passphrase or
+                not 8 <= len(passphrase) <= 63):
+            raise RunError("network.wifi_passphrase must be a WPA2 passphrase of 8 to 63 characters")
+    return {
+        "mode": mode, "host_address": host_address, "port": port,
+        "wifi_role": role, "wifi_ssid": ssid, "wifi_passphrase": passphrase,
+    }
 
 
 def prepare_input(value):
@@ -434,7 +492,7 @@ def resolve(value, replacements):
     return value
 
 
-def build_command(args, environment, source, emulator, runtime, wall_seconds):
+def build_command(args, environment, source, emulator, runtime, wall_seconds, network=None):
     timeout = shutil.which("timeout")
     bwrap = "/usr/bin/bwrap"
     if not timeout or not Path(bwrap).is_file() or not os.access(bwrap, os.X_OK):
@@ -445,6 +503,7 @@ def build_command(args, environment, source, emulator, runtime, wall_seconds):
     }
     resolved_args = [resolve(argument, replacements) for argument in args]
     resolved_env = {key: resolve(value, replacements) for key, value in environment.items()}
+    namespace_flags = [] if network is not None else ["--unshare-net"]
     command = [
         timeout, "--foreground", "--signal=INT", "--kill-after=5s",
         "{}s".format(wall_seconds),
@@ -453,10 +512,19 @@ def build_command(args, environment, source, emulator, runtime, wall_seconds):
         "--ro-bind", str(source), str(source),
         "--bind", str(scratch), str(scratch),
         "--proc", "/proc", "--dev", "/dev",
-        "--unshare-net", "--unshare-pid", "--cap-drop", "ALL",
-        "--die-with-parent", "--chdir", str(scratch), str(emulator),
     ]
+    command.extend(namespace_flags)
+    command.extend([
+        "--unshare-pid", "--cap-drop", "ALL",
+        "--die-with-parent", "--chdir", str(scratch), str(emulator),
+    ])
     command.extend(resolved_args)
+    if network is not None:
+        if network["wifi_ssid"] is not None:
+            command.extend(["--wifi-peer", network["wifi_role"], "--wifi-ssid", network["wifi_ssid"]])
+            if network["wifi_passphrase"] is not None:
+                command.extend(["--wifi-pass", network["wifi_passphrase"]])
+        command.extend(["--net-forward", "{0}:{0}".format(network["port"])])
     return command, resolved_env
 
 
@@ -472,7 +540,7 @@ def start():
     with lifecycle_lock():
         config = read_local_config()
         template = read_config(TEMPLATE_PATH)
-        args, environment, wall_seconds, ready_seconds, expected = validate_settings(config, template)
+        args, environment, wall_seconds, ready_seconds, expected, network = validate_settings(config, template)
         source = prepare_input(config.get("app_image"))
         emulator = prepare_emulator(config.get("emulator_path"))
         actual = sha256_file(source)
@@ -480,9 +548,18 @@ def start():
             raise RunError("input SHA-256 does not match the configured pin")
         if not expected:
             print("warning: input identity is unpinned", file=sys.stderr)
+        if network is not None:
+            probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                probe.bind((network["host_address"], network["port"]))
+            except OSError as error:
+                raise RunError("network port {} on {} is unavailable".format(
+                    network["port"], network["host_address"])) from error
+            finally:
+                probe.close()
         runtime = absolute_path(RUNTIME)
         command, resolved_env = build_command(
-            args, environment, source, emulator, runtime, wall_seconds,
+            args, environment, source, emulator, runtime, wall_seconds, network,
         )
         portable_root(True)
         if os.path.lexists(runtime):
@@ -508,7 +585,11 @@ def start():
             deadline = time.monotonic() + ready_seconds
             while time.monotonic() < deadline:
                 if markers_present(log_path) and process_alive(record):
-                    print("Emulator started; isolated runtime is ready.")
+                    if network is not None:
+                        print("Emulator started; host publication on {}:{} is active.".format(
+                            network["host_address"], network["port"]))
+                    else:
+                        print("Emulator started; isolated runtime is ready.")
                     return
                 if process.poll() is not None:
                     raise RunError("emulator exited before start acceptance")

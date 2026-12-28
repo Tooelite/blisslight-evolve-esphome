@@ -18,10 +18,10 @@ A local rebuild, synthetic API server, boot banner, DHCP lease or live PID does 
 
 | Workstream | Status | Next proof |
 | --- | --- | --- |
-| Setup and lifecycle | Pinned build, strict local YAML, isolated argument-free start/stop and nine focused tests are implemented. | Keep this behavior while adding network resources and cleanup. |
+| Setup and lifecycle | Pinned build, strict local YAML, isolated argument-free start/stop and eleven focused tests are implemented. | Keep this behavior while adding network resources and cleanup. |
 | App-only startup | Loader, CRC/RBL checks and 0/5/15-second alive checks pass. Long-duration stability and approved input identity remain open. | Use the validated input for the phase 3 real-client test. |
 | Own-device image | The 2 MiB image is reconstructed and verified offline. Direct sector-0/full-range acquisition and physical restoration remain unproven. [Evidence](#own-device-full-dump) | Keep the reconstructed label; use it only for the labeled phase 6a diagnosis after phase 4. |
-| Wi-Fi and ESPHome API | Current start uses `--unshare-net`. `publish.sh` and `status.sh` do not exist; no real client exchange is established. | Complete phases 1 to 3. |
+| Wi-Fi and ESPHome API | Default start uses `--unshare-net`. The optional `network` config section now wires the virtual peer and a loopback `6053:6053` forward in host mode; `publish.sh` and `status.sh` do not exist and no real client exchange is established. | Reproduce association and DHCP through the current scripts (phase 1), then complete phases 2 to 3. |
 | Lamp functions | GPIO/PWM initialization was observed. No command-driven before/after measurements exist. | Complete phase 4 for every covered channel. |
 | LAN and Android | No LAN publication, mDNS advertisement or Android runtime test exists. | Complete phase 5 only after the host API works and with separate approval. |
 | Bootloader, OTA and YAML | App-only input cannot validate these areas. Composite boot, exact-byte UF2 gate and YAML comparison are not implemented. | Schedule phases 6a, 6c and the full 6b gate after phase 4; the minimum 6b gate is required before any OTA. |
@@ -50,17 +50,16 @@ Set `app_image` in the ignored `scripts/emulator/config.yaml` before start. The 
 
 **Phase 1 - establish the network foundation.**
 
-The application needs a virtual Wi-Fi peer before its API can work. A legacy diagnostic reached association and DHCP under an explicit timer-v2 assumption and without a forced MAC write. Current `start.sh` has not reproduced that result, so establish the peer and any timer correction through the current scripts.
+The application needs a virtual Wi-Fi peer before its API can work. A legacy diagnostic reached association and DHCP under an explicit timer-v2 assumption and without a forced MAC write. The optional `network` section now attaches the peer at startup; reproduce that result through the current scripts.
 
 1. Identify the peer settings required by the actual image and the pinned emulator. Keep SSID, passphrase and API key private.
-2. Add network config validation and command-specific preflight.
-3. Attach Wi-Fi peers and port forwards at emulator startup. Without network config, keep the current `--unshare-net` behavior.
+2. Network config validation and command-specific preflight are implemented in the runner.
+3. Wi-Fi peers and the port forward attach at emulator startup. Without a `network` section, keep the `--unshare-net` behavior.
 4. Reproduce association and DHCP through the current scripts. Treat this as network setup evidence, not proof of real radio, Wi-Fi CCMP or the ESPHome API.
 
-Planned config additions for phases 1 to 3:
+Config additions for phases 1 to 3:
 
 ```yaml
-api_encryption_key: null
 network:
   mode: host
   host_address: 127.0.0.1
@@ -68,17 +67,20 @@ network:
   wifi_role: auto
   wifi_ssid: null
   wifi_passphrase: null
-  mdns_enabled: false
+# api_encryption_key: null   # planned for phase 3
+# network.mdns_enabled: false # planned for phase 5
 ```
 
-| Planned key | Meaning |
+The `network` section is implemented; see the [setup guide](emulator-setup.md#optional-network-section) for the exact keys and warnings. The commented keys remain planned.
+
+| Key | Meaning |
 | --- | --- |
-| `api_encryption_key` | Private key for the real ESPHome client; `null` until configured. |
-| `network.mode` | `host` for the first approved host-only proof; `lan` only after separate approval. |
+| `network.mode` | `host` for the first approved host-only proof; `lan` only after separate approval and the phase 5 proxy. |
 | `network.host_address` | Loopback for host mode; an explicitly approved non-loopback address for LAN. |
 | `network.port` | TCP `6053` on both the emulated lamp and its host publication. |
-| `wifi_role`, `wifi_ssid`, `wifi_passphrase` | Private virtual-peer settings required by the actual image. `null` means unconfigured, not a public credential. |
-| `network.mdns_enabled` | Enables the separate phase 5 discovery advertisement only after approval. |
+| `network.wifi_role`, `network.wifi_ssid`, `network.wifi_passphrase` | Private virtual-peer settings required by the actual image. `null` means unconfigured, not a public credential. |
+| `api_encryption_key` | Planned for phase 3: private key for the real ESPHome client; `null` until configured. |
+| `network.mdns_enabled` | Planned for phase 5: enables the separate discovery advertisement only after approval. |
 
 Review the upstream CLI process-argument exposure before a credentialed run. Never log the API key or Wi-Fi passphrase.
 
@@ -89,8 +91,8 @@ Review the upstream CLI process-argument exposure before a credentialed run. Nev
 **Phase 2 - publish the lamp on its own API port.**
 
 - The API uses TCP port `6053` on both the emulated lamp and the host publication: `6053:6053`.
-- If `6053` is unavailable, preflight fails. An alternate host port requires explicit configuration and a non-standard label; it is never a silent fallback.
-- Implement argument-free `publish.sh` that reads the ignored local config.
+- With a `network` section, start publishes `6053:6053` on the configured host loopback address through the emulator's own `--net-forward`. If the port is unavailable, start fails before launch. An alternate host port requires explicit configuration and a non-standard label; it is never a silent fallback.
+- Implement argument-free `publish.sh` that reads the ignored local config for a separately managed publication.
 - Host mode is the first proof path through `127.0.0.1:6053` and requires an explicitly approved host-only path.
 - Upstream peers and forwards attach at startup, so `publish.sh` must not reconfigure or restart a running emulator.
 

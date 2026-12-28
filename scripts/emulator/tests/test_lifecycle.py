@@ -218,6 +218,53 @@ class LifecycleTest(unittest.TestCase):
         self.config_path.write_text(runner.dump_config(config), encoding="utf-8")
         self.assertEqual(self.read_config(), config)
 
+    def test_network_section_roundtrip_and_wiring(self):
+        network = {
+            "mode": "host", "host_address": "127.0.0.1", "port": 6053,
+            "wifi_role": "auto", "wifi_ssid": "fixture-ssid",
+            "wifi_passphrase": "fixture-passphrase",
+        }
+        self.reset_config(network=network)
+        self.assertEqual(self.read_config()["network"], network)
+        started = self.start()
+        self.assertEqual(started.returncode, 0, started.stderr)
+        argv = json.loads((self.runtime / "scratch/argv.json").read_text(encoding="utf-8"))
+        self.assertIn("--net-forward", argv)
+        self.assertIn("6053:6053", argv)
+        self.assertIn("--wifi-peer", argv)
+        self.assertIn("auto", argv)
+        self.assertIn("fixture-ssid", argv)
+        self.assertIn("fixture-passphrase", argv)
+        command, _ = runner.build_command(
+            ["{app_image}"], {}, self.input, self.emulator, self.runtime, 30, network=network,
+        )
+        self.assertNotIn("--unshare-net", command)
+        command, _ = runner.build_command(
+            ["{app_image}"], {}, self.input, self.emulator, self.runtime, 30,
+        )
+        self.assertIn("--unshare-net", command)
+        self.assertNotIn("--net-forward", command)
+        self.assertEqual(self.stop().returncode, 0, "stop failed")
+        self.assertFalse(self.runtime.exists())
+
+    def test_network_validation_rejects_bad_values(self):
+        bad_networks = (
+            {"mode": "lan"},
+            {"mode": "host", "host_address": "192.0.2.1"},
+            {"mode": "host", "port": 0},
+            {"mode": "host", "port": 70000},
+            {"mode": "host", "wifi_role": "bogus"},
+            {"mode": "host", "wifi_passphrase": "secret-fixture-pass"},
+            {"mode": "host", "wifi_ssid": "fixture-ssid", "wifi_passphrase": "short"},
+        )
+        for network in bad_networks:
+            self.reset_config(network=network)
+            result = self.run_script(self.start_path)
+            self.assertNotEqual(result.returncode, 0, network)
+            self.assertFalse(self.runtime.exists(), network)
+            self.assertNotIn("secret-fixture-pass", result.stdout + result.stderr)
+            self.assertNotIn("fixture-passphrase", result.stdout + result.stderr)
+
     def test_start_stop_and_idempotent_stop(self):
         started = self.start()
         self.assertEqual(started.returncode, 0, started.stderr)

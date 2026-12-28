@@ -27,6 +27,7 @@ Keep firmware, credentials, readbacks, logs, captures, device identifiers and lo
 - **Build:** setup uses a pinned upstream commit and the project app-only patch.
 - **Configuration:** the ignored `config.yaml` selects the image, emulator, arguments, environment and limits. The standard-library reader does not require PyYAML.
 - **Runtime:** start uses the configured image read-only and launches one process group under GNU `timeout` and Bubblewrap. The runtime contains a process-identity record, a log and a scratch directory.
+- **Network (optional):** a `network` section in `config.yaml` attaches a virtual Wi-Fi peer and publishes TCP `6053` on host loopback; without it, start keeps the isolated `--unshare-net` namespace.
 - **Cleanup:** stop preserves the build and source images and removes only the disposable runtime after process termination.
 - **Boundary:** no supervisor, `publish.sh` or real-client `status.sh` is provided. Loader and lifecycle results are not lamp-function acceptance. See [setup](emulator-setup.md) for operation and the [roadmap](emulator-roadmap.md) for planned API work.
 
@@ -60,7 +61,7 @@ Keep firmware, credentials, readbacks, logs, captures, device identifiers and lo
 
 The legacy diagnostic used an explicit timer-v2 assumption and no forced MAC write. Under those conditions, the unchanged application completed PSK derivation, association and DHCP offer/ACK in the legacy virtual-peer model.
 
-Current `start.sh` uses `--unshare-net` and does not supply those legacy peer options, so it has not reproduced the result. This does not establish real radio or Wi-Fi CCMP behavior, a production timer fix, sustained stability or a working ESPHome API.
+A default `start.sh` run (no `network` section) uses `--unshare-net` and does not supply those legacy peer options, so it has not reproduced the result. This does not establish real radio or Wi-Fi CCMP behavior, a production timer fix, sustained stability or a working ESPHome API.
 
 ## Public upstream baseline
 
