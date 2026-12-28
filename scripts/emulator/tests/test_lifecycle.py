@@ -280,7 +280,7 @@ class LifecycleTest(unittest.TestCase):
         started = self.run_script(self.start_path)
         self.assertEqual(started.returncode, 0, started.stderr)
         state, _supervisor = self.record_process_groups()
-        self.assertEqual(state["max_insns"], 200000000)
+        self.assertEqual(state["max_insns"], 0)
         self.assertEqual(state["wall_seconds"], 300)
         self.assertEqual(self.stop().returncode, 0)
         self.assertFalse(self.runtime.exists())

@@ -57,7 +57,7 @@ install -m 600 scripts/emulator/config.example.json scripts/emulator/config.json
   "app_image": null,
   "emulator_path": "emulator-tmp/BekenEmulator/bekensim",
   "expect_sha256": null,
-  "max_insns": 200000000,
+  "max_insns": 0,
   "wall_seconds": 300,
   "ready_seconds": 15,
   "realtime": false
@@ -71,8 +71,8 @@ Start requires `config.json` to exist and contain a valid `app_image`. There is 
 | `app_image` | Required for start: one app container owned by the user with private permissions (set exact mode `600`) and exactly `0x118F70` bytes. `null`, an empty value, an unresolved path, or an invalid file aborts before runtime creation. An external original is allowed. A repo-internal source is allowed only inside ignored `emulator-tmp/`, not inside its active `runtime/`; other repo-internal paths are rejected. Relative paths are resolved from `scripts/emulator/`. Start uses this exact file directly read-only and never copies it. |
 | `emulator_path` | Written by `setup.sh`. Relative paths are resolved from `scripts/emulator/`, so the script directory and `emulator-tmp/` can be moved together while stopped. |
 | `expect_sha256` | Optional external identity pin: `null` or 64 hexadecimal characters. It is read only from this file. |
-| `max_insns` | Positive instruction limit; default `200000000`. |
-| `wall_seconds` | Positive wall-clock limit; default `300`. |
+| `max_insns` | Non-negative instruction limit. `0` disables the upstream instruction cap and is the default; positive values are diagnostic caps. |
+| `wall_seconds` | Positive wall-clock limit; default `300`. This outer bound remains active when `max_insns` is `0`. |
 | `ready_seconds` | Positive loader-validation wait limit; default `15`. |
 | `realtime` | Boolean realtime-pacing switch; default `false`. |
 
@@ -119,7 +119,7 @@ No path arguments, start overrides, or exports are required. Start and stop reje
 1. Require `config.json` and validate its exact `app_image`, the emulator, file ownership, permissions, container size, lifecycle values, and the optional SHA-256 pin. Missing or invalid values abort before runtime creation.
 2. Under the shared lifecycle lock, create the single fixed `emulator-tmp/runtime/` only if it does not exist. Duplicate or concurrent starts cannot reuse or clean up another start's runtime.
 3. Record the configured source path, size, and start-time SHA-256 in the runtime state and bind that exact source read-only. No image copy is created. The source must remain unchanged during the run; later host-side changes are not monitored.
-4. Start a detached supervisor and emulator process group with the configured instruction and wall-clock limits.
+4. Start a detached supervisor and emulator process group with the optional instruction cap and the configured wall-clock limit.
 5. Return success only after both loader-validation markers are present and both processes remain alive.
 
 The sandbox uses a read-only host filesystem bind, an explicitly read-only bind of the configured source, and a writable bind only for the runtime's `scratch/` subdirectory. `launch.json`, `state.json`, `supervisor.json`, and the configured source are therefore not emulator-writable through their paths. Fresh `/proc` and `/dev`, separate network and PID namespaces, dropped capabilities, and a minimal environment are used. `HOME` and `TMPDIR` point into `scratch/`; emulator output is intentionally connected to the runtime log descriptor inside ignored `emulator-tmp/`. This is a diagnostic sandbox, not a claim of a complete security boundary for every possible host binary.
@@ -143,7 +143,7 @@ make -C scripts/emulator/emulator-tmp/BekenEmulator check
 
 Here, `make check` builds `unittests` when needed and executes it. In contrast, `make -j2 cli tests` in the public-baseline guide builds the CLI and test binaries; the subsequent `./unittests` runs only the unit-test binary.
 
-The lifecycle tests use temporary script copies, fake emulators, real Bubblewrap sandboxes, and public synthetic inputs. They cover literal argument-free start, local config provisioning and permission repair, idempotent setup, setup refusal during an active run, pinned and unpinned starts, wrong-hash rejection, duplicate and concurrent lifecycle calls, concurrent setup and failed-clone rollback, read-only control/input tamper attempts, fail-closed missing or empty records, unknown files, dangling links, wall limits, observed SIGKILL escalation, and post-spawn cleanup. Minimal adaptations cover the portable runtime path, config-only lifecycle limits, and direct read-only source use without a runtime image copy. These are synthetic lifecycle results, not a repeated real-app-image smoke. Preflight cases also cover missing-command diagnostics without filesystem or config changes, setup help without external tools, existing rebuilds without clone tools, and stop with only Python in `PATH`.
+The lifecycle tests use temporary script copies, fake emulators, real Bubblewrap sandboxes, and public synthetic inputs. They cover literal argument-free start, local config provisioning and permission repair, idempotent setup, setup refusal during an active run, pinned and unpinned starts, wrong-hash rejection, duplicate and concurrent lifecycle calls, concurrent setup and failed-clone rollback, read-only control/input tamper attempts, fail-closed missing or empty records, unknown files, dangling links, wall limits, observed SIGKILL escalation, and post-spawn cleanup. Minimal adaptations cover the portable runtime path, config-only lifecycle limits, and direct read-only source use without a runtime image copy. These are synthetic lifecycle results, not real-app-image acceptance. Preflight cases also cover missing-command diagnostics without filesystem or config changes, setup help without external tools, existing rebuilds without clone tools, and stop with only Python in `PATH`.
 
 The supervisor escalation test uses a direct-exec fake launcher so the fake emulator can ignore SIGINT/SIGTERM; the other lifecycle tests use real Bubblewrap. Upstream module tests can skip external fixture suites. In particular, the separate app-only synthetic fixture suite requires public fixtures through `BK7231N_APP_FIXTURE_DIR`; those fixtures are not embedded here, and `SKIP app_only` with zero checks is not a pass. Real app-image smoke and instruction-limit diagnostics are separate evidence steps recorded in [Emulator-assisted firmware diagnosis](emulator.md), not replacements for lamp-function acceptance.
 

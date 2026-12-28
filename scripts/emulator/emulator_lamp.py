@@ -27,9 +27,10 @@ REPO_ROOT = SCRIPT_DIR.parent.parent
 CONFIG_PATH = SCRIPT_DIR / "config.json"
 PORTABLE_ROOT = SCRIPT_DIR / "emulator-tmp"
 DEFAULT_RUNTIME = PORTABLE_ROOT / "runtime"
+# Upstream treats max_insns=0 as unlimited; wall_seconds remains the outer bound.
 CONFIG_DEFAULTS = {
     "expect_sha256": None,
-    "max_insns": 200000000,
+    "max_insns": 0,
     "wall_seconds": 300,
     "ready_seconds": 15,
     "realtime": False,
@@ -459,9 +460,9 @@ def start_runtime_locked():
         if expected is not None and (
                 len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected)):
             raise LampError("expect_sha256 must contain exactly 64 hexadecimal characters")
-        max_insns = config_positive_integer(config, "max_insns")
-        wall_seconds = config_positive_integer(config, "wall_seconds")
-        ready_seconds = config_positive_integer(config, "ready_seconds")
+        max_insns = config_integer(config, "max_insns", 0)
+        wall_seconds = config_integer(config, "wall_seconds", 1)
+        ready_seconds = config_integer(config, "ready_seconds", 1)
         realtime = config.get("realtime", CONFIG_DEFAULTS["realtime"])
         if type(realtime) is not bool:
             raise LampError("realtime must be a boolean")
@@ -660,10 +661,10 @@ def supervise(runtime_value):
         time.sleep(0.05)
 
 
-def config_positive_integer(config, key):
+def config_integer(config, key, minimum):
     value = config.get(key, CONFIG_DEFAULTS[key])
-    if type(value) is not int or value <= 0:
-        raise LampError(key + " must be a positive integer")
+    if type(value) is not int or value < minimum:
+        raise LampError("{} must be an integer >= {}".format(key, minimum))
     return value
 
 

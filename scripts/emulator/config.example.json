@@ -2,7 +2,7 @@
   "app_image": null,
   "emulator_path": "emulator-tmp/BekenEmulator/bekensim",
   "expect_sha256": null,
-  "max_insns": 200000000,
+  "max_insns": 0,
   "wall_seconds": 300,
   "ready_seconds": 15,
   "realtime": false
