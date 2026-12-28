@@ -106,6 +106,8 @@ ready_seconds: 15
 #   wifi_role: auto
 #   wifi_ssid: null
 #   wifi_passphrase: null
+#   mdns_enabled: false
+#   mdns_instance: blisslight-evolve
 ```
 
 | Key | Purpose |
@@ -124,19 +126,23 @@ Supported configuration format: seven required top-level keys, an inline JSON-st
 
 ### Optional network section
 
-Without a `network` section, start keeps the isolated `--unshare-net` network namespace and publishes nothing. With one, start shares the host network namespace, attaches the configured virtual Wi-Fi peer and publishes the lamp API on host loopback:
+Without a `network` section, start keeps the isolated `--unshare-net` network namespace and publishes nothing. With one, start shares the host network namespace, attaches the configured virtual Wi-Fi peer and publishes the lamp API through the emulator's own `--net-forward`:
 
 | Key | Purpose |
 | --- | --- |
-| `network.mode` | `host` only. `lan` is rejected until the separate phase 5 LAN proxy exists. |
-| `network.host_address` | Loopback address in host mode, default `127.0.0.1`. |
+| `network.mode` | `host` publishes on loopback; `lan` publishes on a non-loopback LAN address through an additional tracked proxy process. |
+| `network.host_address` | Loopback address in host mode (default `127.0.0.1`); a non-loopback IPv4 LAN address in lan mode. |
 | `network.port` | TCP port published as `LPORT:DPORT` on the host address, default `6053`. If the port is unavailable, start fails before launch. |
 | `network.wifi_role` | `auto`, `sta` or `ap` for the virtual peer, default `auto`. |
 | `network.wifi_ssid` | SSID of the virtual peer, `null` for no peer. |
 | `network.wifi_passphrase` | WPA2 passphrase (8 to 63 characters); requires `wifi_ssid`. |
+| `network.mdns_enabled` | `lan` only. Starts a tracked mDNS responder on UDP `5353` advertising `_esphomelib._tcp.local` with the LAN address and port, for Android "Find lamp". |
+| `network.mdns_instance` | Single DNS label used as the advertised instance and hostname, default `blisslight-evolve`. |
+
+Start succeeds only when the loader markers are present, the recorded processes are alive and the configured port accepts a connection. In `lan` mode the proxy and mDNS responder are recorded in `process.json` next to the emulator PID; `stop.sh` terminates all recorded process groups and removes the runtime.
 
 > [!WARNING]
-> Host mode shares the host network namespace and needs an explicitly approved host-only path. The Wi-Fi passphrase is passed on the emulator command line and is visible in the process list while the emulator runs; it is never written to logs or runtime files. `lan` mode, mDNS advertisement and `--net-out` are not implemented yet; see the [roadmap](emulator-roadmap.md).
+> `host` and `lan` modes share the host network namespace and each needs an explicitly approved path. `lan` publication, the proxy, firewall changes and any router access are separate approvals; see the [roadmap](emulator-roadmap.md). The Wi-Fi passphrase is passed on the emulator command line and is visible in the process list while the emulator runs; it is never written to logs or runtime files. The mDNS responder shares UDP `5353` with SO_REUSEADDR and answers multicast queries, like any other mDNS participant. `--net-out` remains out of scope.
 
 Use mode `600` for private files and mode `700` for `emulator-tmp/` and its runtime. Start uses the configured image directly read-only; it does not copy, rename, search for or assume an image. A missing config or invalid `app_image` aborts before runtime creation. Valid and invalid inputs are defined in the [diagnosis guide](emulator.md#choose-the-correct-input).
 

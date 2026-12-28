@@ -15,8 +15,10 @@ import shutil
 import signal
 import socket
 import stat
+import struct
 import subprocess
 import sys
+import threading
 import time
 
 CONTAINER_SIZE = 0x118F70
@@ -33,8 +35,13 @@ KEY_ORDER = (
 )
 NETWORK_KEYS = (
     "mode", "host_address", "port", "wifi_role", "wifi_ssid", "wifi_passphrase",
+    "mdns_enabled", "mdns_instance",
 )
 WIFI_ROLES = ("auto", "sta", "ap")
+HELPER_NAMES = ("lan-proxy", "mdns-responder")
+MDNS_SERVICE = "_esphomelib._tcp.local"
+MDNS_GROUP = "224.0.0.251"
+MDNS_PORT = 5353
 READY_MARKERS = (
     "BK7231N app-only container:",
     "Validated application and RBL-header CRC:",
@@ -266,15 +273,19 @@ def validate_network(network):
     if not isinstance(network, dict) or set(network) - set(NETWORK_KEYS):
         raise RunError("network must be a map of documented keys")
     mode = network.get("mode", "host")
-    if mode != "host":
-        raise RunError('network.mode must be "host"; LAN publication is a later roadmap phase')
+    if mode not in ("host", "lan"):
+        raise RunError('network.mode must be "host" or "lan"')
     host_address = network.get("host_address", "127.0.0.1")
     try:
-        loopback = ipaddress.ip_address(host_address).is_loopback
+        address = ipaddress.ip_address(host_address)
     except ValueError:
-        loopback = False
-    if not isinstance(host_address, str) or not loopback:
+        raise RunError("network.host_address must be an IP address") from None
+    if address.version != 4:
+        raise RunError("network.host_address must be an IPv4 address")
+    if mode == "host" and not address.is_loopback:
         raise RunError("network.host_address must be a loopback address in host mode")
+    if mode == "lan" and address.is_loopback:
+        raise RunError("network.host_address must be a non-loopback LAN address in lan mode")
     port = network.get("port", 6053)
     if type(port) is not int or not 1 <= port <= 65535:
         raise RunError("network.port must be an integer in 1..65535")
@@ -291,9 +302,19 @@ def validate_network(network):
         if (not isinstance(passphrase, str) or "\0" in passphrase or
                 not 8 <= len(passphrase) <= 63):
             raise RunError("network.wifi_passphrase must be a WPA2 passphrase of 8 to 63 characters")
+    mdns_enabled = network.get("mdns_enabled", False)
+    if type(mdns_enabled) is not bool:
+        raise RunError("network.mdns_enabled must be true or false")
+    if mdns_enabled and mode != "lan":
+        raise RunError("network.mdns_enabled requires network.mode lan")
+    instance = network.get("mdns_instance", "blisslight-evolve")
+    if mdns_enabled and (not isinstance(instance, str) or not instance.isascii() or
+            any(char in instance for char in ".\0")):
+        raise RunError("network.mdns_instance must be a single ASCII DNS label")
     return {
         "mode": mode, "host_address": host_address, "port": port,
         "wifi_role": role, "wifi_ssid": ssid, "wifi_passphrase": passphrase,
+        "mdns_enabled": mdns_enabled, "mdns_instance": instance,
     }
 
 
@@ -394,15 +415,31 @@ def process_record(pid):
     return {"pid": int(pid), "start_ticks": details["start_ticks"]}
 
 
+def all_records(record):
+    records = [record]
+    helpers = record.get("helpers")
+    if helpers:
+        records.extend(helpers)
+    return records
+
+
 def valid_record(record):
-    return (isinstance(record, dict) and type(record.get("pid")) is int and
+    if not (isinstance(record, dict) and type(record.get("pid")) is int and
             type(record.get("start_ticks")) is int and record["pid"] > 1 and
-            record["start_ticks"] >= 0)
-
-
-def process_alive(record):
-    if not valid_record(record):
+            record["start_ticks"] >= 0):
         return False
+    helpers = record.get("helpers")
+    if helpers is None:
+        return True
+    if not isinstance(helpers, list):
+        return False
+    names = [helper.get("name") if isinstance(helper, dict) else None for helper in helpers]
+    if any(name not in HELPER_NAMES for name in names) or len(set(names)) != len(names):
+        return False
+    return all(valid_record(helper) for helper in helpers)
+
+
+def single_alive(record):
     details = proc_details(record["pid"])
     if not details or details["start_ticks"] != record["start_ticks"] or details["state"] == "Z":
         return False
@@ -410,6 +447,12 @@ def process_alive(record):
         return os.getpgid(record["pid"]) == record["pid"]
     except OSError:
         return False
+
+
+def process_alive(record):
+    if not valid_record(record):
+        return False
+    return any(single_alive(entry) for entry in all_records(record))
 
 
 def group_has_live_members(pgid):
@@ -432,21 +475,23 @@ def group_has_live_members(pgid):
 def signal_group(record, signal_number):
     if not valid_record(record):
         raise RunError("invalid recorded process state")
-    details = proc_details(record["pid"])
-    if details and details["start_ticks"] != record["start_ticks"]:
-        raise RunError("process identity changed; refusing to signal it")
-    if not details and group_has_live_members(record["pid"]):
-        raise RunError("process leader is missing; refusing to signal a possibly reused group")
-    try:
-        os.killpg(record["pid"], signal_number)
-    except ProcessLookupError:
-        pass
+    for entry in all_records(record):
+        details = proc_details(entry["pid"])
+        if details and details["start_ticks"] != entry["start_ticks"]:
+            raise RunError("process identity changed; refusing to signal it")
+        if not details and group_has_live_members(entry["pid"]):
+            raise RunError("process leader is missing; refusing to signal a possibly reused group")
+        try:
+            os.killpg(entry["pid"], signal_number)
+        except ProcessLookupError:
+            pass
 
 
 def stopped(record):
     if not valid_record(record):
         raise RunError("invalid recorded process state")
-    return not process_alive(record) and not group_has_live_members(record["pid"])
+    return (not process_alive(record) and
+            not any(group_has_live_members(entry["pid"]) for entry in all_records(record)))
 
 
 def wait_stopped(record, timeout):
@@ -536,6 +581,174 @@ def markers_present(path):
     return all(marker in text for marker in READY_MARKERS)
 
 
+def publication_ready(network):
+    if network is None:
+        return True
+    try:
+        sock = socket.create_connection(
+            (network["host_address"], network["port"]), timeout=1)
+        sock.close()
+        return True
+    except OSError:
+        return False
+
+
+def parse_endpoint(value):
+    host, separator, port = value.rpartition(":")
+    if not separator or not host or not port.isdigit() or not 1 <= int(port) <= 65535:
+        raise RunError("endpoint must be HOST:PORT with a port in 1..65535")
+    return host, int(port)
+
+
+def relay(source, destination):
+    try:
+        while True:
+            data = source.recv(65536)
+            if not data:
+                break
+            destination.sendall(data)
+    except OSError:
+        pass
+    finally:
+        for sock in (source, destination):
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+def lan_proxy(listen, target):
+    listen_host, listen_port = parse_endpoint(listen)
+    target_host, target_port = parse_endpoint(target)
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind((listen_host, listen_port))
+    listener.listen(16)
+    listener.settimeout(0.5)
+    stopping = {"flag": False}
+
+    def handle_stop(_signum, _frame):
+        stopping["flag"] = True
+
+    signal.signal(signal.SIGINT, handle_stop)
+    signal.signal(signal.SIGTERM, handle_stop)
+    print("lan-proxy listening on {}:{} forwarding to {}:{}".format(
+        listen_host, listen_port, target_host, target_port), flush=True)
+    while not stopping["flag"]:
+        try:
+            client, _ = listener.accept()
+        except socket.timeout:
+            continue
+        except OSError:
+            break
+        try:
+            upstream = socket.create_connection((target_host, target_port), timeout=5)
+        except OSError:
+            client.close()
+            continue
+        threading.Thread(target=relay, args=(client, upstream), daemon=True).start()
+        threading.Thread(target=relay, args=(upstream, client), daemon=True).start()
+    listener.close()
+
+
+def encode_name(name):
+    out = b""
+    for label in name.split("."):
+        out += bytes([len(label)]) + label.encode("ascii")
+    return out + b"\0"
+
+
+def read_name(message, offset):
+    labels = []
+    while True:
+        length = message[offset]
+        if length == 0:
+            return ".".join(labels), offset + 1
+        labels.append(message[offset + 1:offset + 1 + length].decode("ascii", "replace"))
+        offset += 1 + length
+
+
+def build_mdns_response(message, address, port, instance_fqdn, host_fqdn):
+    if len(message) < 12:
+        return None
+    query_id, flags, qdcount = struct.unpack(">HHH", message[:6])
+    if flags & 0x8000 or qdcount < 1:
+        return None
+    offset = 12
+    name = qtype = None
+    try:
+        for _ in range(qdcount):
+            name, offset = read_name(message, offset)
+            qtype, _qclass = struct.unpack(">HH", message[offset:offset + 4])
+            offset += 4
+    except (IndexError, struct.error):
+        return None
+    question_section = message[12:offset]
+    answers = []
+    if qtype == 12 and name == MDNS_SERVICE:
+        answers.append((MDNS_SERVICE, 12, 1, 120, encode_name(instance_fqdn)))
+        answers.append((instance_fqdn, 33, 0x8001, 120,
+                        struct.pack(">HHH", 0, 0, port) + encode_name(host_fqdn)))
+        answers.append((host_fqdn, 1, 0x8001, 120, socket.inet_aton(address)))
+    elif qtype == 33 and name == instance_fqdn:
+        answers.append((instance_fqdn, 33, 0x8001, 120,
+                        struct.pack(">HHH", 0, 0, port) + encode_name(host_fqdn)))
+        answers.append((host_fqdn, 1, 0x8001, 120, socket.inet_aton(address)))
+    elif qtype == 1 and name == host_fqdn:
+        answers.append((host_fqdn, 1, 0x8001, 120, socket.inet_aton(address)))
+    else:
+        return None
+    header = struct.pack(">HHHHHH", query_id, 0x8400, 1, len(answers), 0, 0)
+    answer_section = b""
+    for owner, rtype, rclass, ttl, rdata in answers:
+        answer_section += (encode_name(owner) +
+                           struct.pack(">HHIH", rtype, rclass, ttl, len(rdata)) + rdata)
+    return header + question_section + answer_section
+
+
+def mdns_responder(address, port, instance):
+    instance_fqdn = instance + "." + MDNS_SERVICE
+    host_fqdn = instance + ".local"
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("", MDNS_PORT))
+    membership = struct.pack("4s4s", socket.inet_aton(MDNS_GROUP), socket.inet_aton("0.0.0.0"))
+    sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
+    sock.settimeout(0.5)
+    stopping = {"flag": False}
+
+    def handle_stop(_signum, _frame):
+        stopping["flag"] = True
+
+    signal.signal(signal.SIGINT, handle_stop)
+    signal.signal(signal.SIGTERM, handle_stop)
+    print("mdns-responder advertising {} on {}:{} via {}".format(
+        instance_fqdn, address, port, MDNS_SERVICE), flush=True)
+    while not stopping["flag"]:
+        try:
+            message, sender = sock.recvfrom(4096)
+        except socket.timeout:
+            continue
+        except OSError:
+            break
+        response = build_mdns_response(message, address, port, instance_fqdn, host_fqdn)
+        if response:
+            sock.sendto(response, sender)
+    sock.close()
+
+
+def start_helper(name, arguments, log_descriptor, scratch, environment):
+    process = subprocess.Popen(
+        [sys.executable, str(SCRIPT_PATH)] + arguments,
+        cwd=scratch, stdin=subprocess.DEVNULL,
+        stdout=log_descriptor, stderr=subprocess.STDOUT,
+        env=environment, start_new_session=True, close_fds=True,
+    )
+    record = process_record(process.pid)
+    record["name"] = name
+    return record
+
+
 def start():
     with lifecycle_lock():
         config = read_local_config()
@@ -550,6 +763,7 @@ def start():
             print("warning: input identity is unpinned", file=sys.stderr)
         if network is not None:
             probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 probe.bind((network["host_address"], network["port"]))
             except OSError as error:
@@ -557,6 +771,18 @@ def start():
                     network["port"], network["host_address"])) from error
             finally:
                 probe.close()
+            if network["mdns_enabled"]:
+                probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                try:
+                    probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    probe.bind(("", MDNS_PORT))
+                    membership = struct.pack(
+                        "4s4s", socket.inet_aton(MDNS_GROUP), socket.inet_aton("0.0.0.0"))
+                    probe.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
+                except OSError as error:
+                    raise RunError("mdns UDP port {} is unavailable".format(MDNS_PORT)) from error
+                finally:
+                    probe.close()
         runtime = absolute_path(RUNTIME)
         command, resolved_env = build_command(
             args, environment, source, emulator, runtime, wall_seconds, network,
@@ -568,6 +794,7 @@ def start():
         descriptor = None
         process = None
         record = None
+        helpers = []
         created = False
         try:
             runtime.mkdir(mode=0o700, exist_ok=False)
@@ -575,17 +802,35 @@ def start():
             scratch = runtime / "scratch"
             scratch.mkdir(mode=0o700)
             descriptor = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            if network is not None and network["mode"] == "lan":
+                helpers.append(start_helper("lan-proxy", [
+                    "lan-proxy",
+                    "--listen", "{}:{}".format(network["host_address"], network["port"]),
+                    "--target", "127.0.0.1:{}".format(network["port"]),
+                ], descriptor, scratch, resolved_env))
+            if network is not None and network["mdns_enabled"]:
+                helpers.append(start_helper("mdns-responder", [
+                    "mdns-responder",
+                    "--address", network["host_address"],
+                    "--port", str(network["port"]),
+                    "--instance", network["mdns_instance"],
+                ], descriptor, scratch, resolved_env))
             process = subprocess.Popen(
                 command, cwd=scratch, stdin=subprocess.DEVNULL,
                 stdout=descriptor, stderr=subprocess.STDOUT,
                 env=resolved_env, start_new_session=True, close_fds=True,
             )
             record = process_record(process.pid)
+            if helpers:
+                record["helpers"] = helpers
             write_json(runtime / "process.json", record)
             deadline = time.monotonic() + ready_seconds
             while time.monotonic() < deadline:
-                if markers_present(log_path) and process_alive(record):
-                    if network is not None:
+                if markers_present(log_path) and process_alive(record) and publication_ready(network):
+                    if network is not None and network["mode"] == "lan":
+                        print("Emulator started; LAN publication on {}:{} is active.".format(
+                            network["host_address"], network["port"]))
+                    elif network is not None:
                         print("Emulator started; host publication on {}:{} is active.".format(
                             network["host_address"], network["port"]))
                     else:
@@ -597,6 +842,11 @@ def start():
             raise RunError("timed out waiting for loader validation")
         except Exception as error:
             try:
+                for helper in helpers:
+                    try:
+                        terminate(helper)
+                    except RunError:
+                        pass
                 if process is not None:
                     record = record or process_record(process.pid)
                     terminate(record)
@@ -670,6 +920,13 @@ def main():
     register_parser = commands.add_parser("register")
     register_parser.add_argument("--emulator", required=True)
     register_parser.add_argument("--app-image")
+    proxy_parser = commands.add_parser("lan-proxy")
+    proxy_parser.add_argument("--listen", required=True)
+    proxy_parser.add_argument("--target", required=True)
+    mdns_parser = commands.add_parser("mdns-responder")
+    mdns_parser.add_argument("--address", required=True)
+    mdns_parser.add_argument("--port", required=True, type=int)
+    mdns_parser.add_argument("--instance", required=True)
     args = parser.parse_args()
     try:
         if args.command == "start":
@@ -678,6 +935,10 @@ def main():
             stop()
         elif args.command == "check-idle":
             check_idle()
+        elif args.command == "lan-proxy":
+            lan_proxy(args.listen, args.target)
+        elif args.command == "mdns-responder":
+            mdns_responder(args.address, args.port, args.instance)
         else:
             register(args.emulator, args.app_image)
         return 0

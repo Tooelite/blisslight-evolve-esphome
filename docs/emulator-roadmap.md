@@ -23,7 +23,7 @@ A local rebuild, synthetic API server, boot banner, DHCP lease or live PID does 
 | Own-device image | The 2 MiB image is reconstructed and verified offline. Direct sector-0/full-range acquisition and physical restoration remain unproven. [Evidence](#own-device-full-dump) | Keep the reconstructed label; use it only for the labeled phase 6a diagnosis after phase 4. |
 | Wi-Fi and ESPHome API | Default start uses `--unshare-net`. The optional `network` config section now wires the virtual peer and a loopback `6053:6053` forward in host mode; `publish.sh` and `status.sh` do not exist and no real client exchange is established. | Reproduce association and DHCP through the current scripts (phase 1), then complete phases 2 to 3. |
 | Lamp functions | GPIO/PWM initialization was observed. No command-driven before/after measurements exist. | Complete phase 4 for every covered channel. |
-| LAN and Android | No LAN publication, mDNS advertisement or Android runtime test exists. | Complete phase 5 only after the host API works and with separate approval. |
+| LAN and Android | `lan` mode with a tracked LAN proxy on the configured address and the `mdns_enabled` responder on UDP `5353` are implemented. No Android runtime test exists yet. | Complete the phase 5 Android runs only after the host API works and with separate approval. |
 | Bootloader, OTA and YAML | App-only input cannot validate these areas. Composite boot, exact-byte UF2 gate and YAML comparison are not implemented. | Schedule phases 6a, 6c and the full 6b gate after phase 4; the minimum 6b gate is required before any OTA. |
 | Long-duration stability | Only short bounded smokes exist. Long-run instruction accounting and sustained RTOS/ESPHome behavior remain unproven. | After phase 4, run a bounded long-duration test and record duration, instructions, resets/errors and cleanup. |
 | Radio and physical hardware | Real radio performance and physical behavior are not established by the emulator smoke. | Keep radio and hardware validation separate. |
@@ -67,11 +67,12 @@ network:
   wifi_role: auto
   wifi_ssid: null
   wifi_passphrase: null
+  mdns_enabled: false
+  mdns_instance: blisslight-evolve
 # api_encryption_key: null   # planned for phase 3
-# network.mdns_enabled: false # planned for phase 5
 ```
 
-The `network` section is implemented; see the [setup guide](emulator-setup.md#optional-network-section) for the exact keys and warnings. The commented keys remain planned.
+The `network` section is implemented, including `lan` mode with a tracked LAN proxy and the `mdns_enabled` responder; see the [setup guide](emulator-setup.md#optional-network-section) for the exact keys and warnings. Only `api_encryption_key` remains planned.
 
 | Key | Meaning |
 | --- | --- |
@@ -80,7 +81,7 @@ The `network` section is implemented; see the [setup guide](emulator-setup.md#op
 | `network.port` | TCP `6053` on both the emulated lamp and its host publication. |
 | `network.wifi_role`, `network.wifi_ssid`, `network.wifi_passphrase` | Private virtual-peer settings required by the actual image. `null` means unconfigured, not a public credential. |
 | `api_encryption_key` | Planned for phase 3: private key for the real ESPHome client; `null` until configured. |
-| `network.mdns_enabled` | Planned for phase 5: enables the separate discovery advertisement only after approval. |
+| `network.mdns_enabled`, `network.mdns_instance` | Implemented for phase 5: host-side mDNS responder advertising `_esphomelib._tcp.local` with the approved LAN address and port `6053`. |
 
 Review the upstream CLI process-argument exposure before a credentialed run. Never log the API key or Wi-Fi passphrase.
 
@@ -160,11 +161,11 @@ The emulator has no physical nebula, motor or laser. Motor movement, laser optic
 
 **Phase 5 - test the approved client paths after the host API works.**
 
-- Set `network.mode: lan` only after separate explicit approval, with a configured non-loopback host LAN address and a correspondingly scoped host proxy and firewall rule.
+- Set `network.mode: lan` only after separate explicit approval, with a configured non-loopback host LAN address and a correspondingly scoped firewall rule. Start then launches a tracked `lan-proxy` helper that binds the LAN address and forwards to the emulator's loopback `--net-forward 6053:6053`; `stop.sh` terminates it with the emulator.
 - Manual Android connection uses the approved host address, TCP port `6053` and `api.encryption.key` from the matching private firmware YAML, mapped to `api_encryption_key` in the emulator config.
 - The Android app guide documents `6053` as its default port. The key must be 32 bytes and non-zero. The app requires encrypted ESPHome Native API version 1.20 or newer, and the reported device identity must be confirmed.
 - Endpoint validation accepts ports `1..65535`, but the project contract remains TCP `6053`. These are source findings, not an Android runtime test.
-- For the separate "Find lamp" test, set `network.mdns_enabled: true`. A host-side mDNS responder uses UDP port `5353` and advertises `_esphomelib._tcp.`, the approved non-loopback host address and TCP port `6053`. Android `NsdManager` resolves that service and rejects loopback addresses. BekenEmulator has mDNS packet logging, but no ESPHome discovery responder is established.
+- For the separate "Find lamp" test, set `network.mdns_enabled: true`. The tracked host-side mDNS responder uses UDP port `5353` (shared via SO_REUSEADDR, answering multicast queries) and advertises `_esphomelib._tcp.local` with the approved non-loopback host address and TCP port `6053`. Android `NsdManager` resolves that service and rejects loopback addresses. The emulator runs the unchanged app image and does not re-implement its discovery; if the image itself advertises no mDNS, the host responder is the only advertisement.
 - LAN publication, the host proxy, firewall changes, mDNS and any router access each require explicit approval. Manual connection and mDNS discovery are separate acceptance checks. A separate router client with its own IP/MAC is not required.
 
 Android source references:

@@ -2,16 +2,20 @@
 
 import hashlib
 import importlib.util
+import ipaddress
 import json
 import os
 from pathlib import Path
 import shlex
 import shutil
 import signal
+import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -25,7 +29,9 @@ FAKE_EMULATOR = """#!/usr/bin/python3
 import json
 import os
 import signal
+import socket
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -44,6 +50,18 @@ Path("argv.json").write_text(json.dumps(sys.argv[1:]), encoding="utf-8")
 Path("env.json").write_text(json.dumps(dict(os.environ)), encoding="utf-8")
 print("BK7231N app-only container: synthetic lifecycle fixture", flush=True)
 print("Validated application and RBL-header CRC: synthetic fixture", flush=True)
+if "--net-forward" in sys.argv:
+    lport = int(sys.argv[sys.argv.index("--net-forward") + 1].split(":")[0])
+    listener = socket.socket()
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", lport))
+    listener.listen(4)
+    def serve():
+        while True:
+            conn, _ = listener.accept()
+            conn.sendall(b"ok\\n")
+            conn.close()
+    threading.Thread(target=serve, daemon=True).start()
 while running:
     time.sleep(0.05)
 """
@@ -160,16 +178,18 @@ class LifecycleTest(unittest.TestCase):
 
     def record(self):
         record = json.loads((self.runtime / "process.json").read_text(encoding="utf-8"))
-        self.process_groups.append(record["pid"])
+        self.process_groups.extend(entry["pid"] for entry in runner.all_records(record))
         return record
 
     def assert_group_stopped(self, record):
+        records = runner.all_records(record)
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
-            if not runner.group_has_live_members(record["pid"]):
+            if not any(runner.group_has_live_members(entry["pid"]) for entry in records):
                 return
             time.sleep(0.05)
-        self.assertFalse(runner.group_has_live_members(record["pid"]))
+        for entry in records:
+            self.assertFalse(runner.group_has_live_members(entry["pid"]))
 
     def make_fake_source(self):
         source = self.build_tmp / "BekenEmulator"
@@ -256,6 +276,11 @@ class LifecycleTest(unittest.TestCase):
             {"mode": "host", "wifi_role": "bogus"},
             {"mode": "host", "wifi_passphrase": "secret-fixture-pass"},
             {"mode": "host", "wifi_ssid": "fixture-ssid", "wifi_passphrase": "short"},
+            {"mode": "lan", "host_address": "127.0.0.1"},
+            {"mode": "host", "mdns_enabled": True},
+            {"mode": "lan", "host_address": "192.0.2.1", "mdns_enabled": "yes"},
+            {"mode": "lan", "host_address": "192.0.2.1", "mdns_enabled": True,
+             "mdns_instance": "bad.name"},
         )
         for network in bad_networks:
             self.reset_config(network=network)
@@ -264,6 +289,54 @@ class LifecycleTest(unittest.TestCase):
             self.assertFalse(self.runtime.exists(), network)
             self.assertNotIn("secret-fixture-pass", result.stdout + result.stderr)
             self.assertNotIn("fixture-passphrase", result.stdout + result.stderr)
+
+    def local_lan_address(self):
+        probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            probe.connect(("192.0.2.1", 80))
+            address = probe.getsockname()[0]
+        finally:
+            probe.close()
+        if ipaddress.ip_address(address).is_loopback:
+            self.skipTest("no non-loopback local address available")
+        return address
+
+    def test_lan_mode_publishes_and_mdns_answers(self):
+        address = self.local_lan_address()
+        network = {
+            "mode": "lan", "host_address": address, "port": 6053,
+            "mdns_enabled": True, "mdns_instance": "fixture-lamp",
+        }
+        self.reset_config(network=network)
+        started = self.start()
+        self.assertEqual(started.returncode, 0, started.stderr)
+        record = self.record()
+        self.assertEqual(
+            [helper["name"] for helper in record.get("helpers", [])],
+            ["lan-proxy", "mdns-responder"],
+        )
+        client = socket.create_connection((address, 6053), timeout=5)
+        self.assertEqual(client.recv(16), b"ok\n")
+        client.close()
+        qname = b"".join(
+            bytes([len(label)]) + label.encode("ascii")
+            for label in "_esphomelib._tcp.local".split(".")
+        ) + b"\0"
+        query = struct.pack(">HHHHHH", 0x1234, 0, 1, 0, 0, 0) + qname + struct.pack(">HH", 12, 1)
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((address, 0))
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(address))
+        sock.settimeout(5)
+        sock.sendto(query, ("224.0.0.251", 5353))
+        response, _ = sock.recvfrom(4096)
+        sock.close()
+        self.assertIn(b"_esphomelib", response)
+        self.assertIn(b"fixture-lamp", response)
+        self.assertIn(socket.inet_aton(address), response)
+        self.assertEqual(self.stop().returncode, 0, "stop failed")
+        self.assertFalse(self.runtime.exists())
+        self.assert_group_stopped(record)
 
     def test_start_stop_and_idempotent_stop(self):
         started = self.start()
