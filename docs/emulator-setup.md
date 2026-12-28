@@ -6,9 +6,18 @@ This guide builds the pinned BekenEmulator baseline with the strict BK7231N app-
 
 ## Prerequisites
 
-- Linux with Python 3, Bubblewrap (`bwrap` at `/usr/bin/bwrap`), `flock`, Git, GNU Make, and a C++ compiler supported by the upstream Makefile
+- Linux with a POSIX-compatible `/bin/sh`, Python 3, and the adjacent `preflight.sh` and `emulator_lamp.py` files
 - Network access only when explicitly running `setup.sh` with an absent checkout so it can clone the pinned upstream repository
-- An approved BK7231N app container outside this repository, owned by the user with mode `600`
+- For registration and start, an approved BK7231N app container outside this repository, owned by the user with mode `600`
+
+| Invocation | Additional external requirements |
+| --- | --- |
+| `setup.sh` with an existing checkout | `flock`, GNU Make, a C++ compiler supported by the upstream Makefile, `grep`, `mkdir`, `chmod`, and `uname` |
+| `setup.sh` with a new checkout | The existing-checkout tools plus `git`, `mktemp`, `mv`, and `rm` |
+| `start.sh` | Bubblewrap at `/usr/bin/bwrap` |
+| `stop.sh` | None beyond Python 3 and the shell |
+
+The compiler defaults to `g++`. If `CXX` is set, its first word is checked as the compiler executable. Setup reports all missing commands for the selected build path before locking or changing files. Start and stop check Python before entering the helper; start's helper separately validates Bubblewrap, the input, and the emulator. No entry point installs missing packages. The `/bin/sh` interpreter itself must already exist.
 
 ## Files and local state
 
@@ -22,6 +31,7 @@ scripts/
     ├── start.sh
     ├── stop.sh
     ├── emulator_lamp.py
+    ├── preflight.sh               # shared command dependency checks
     ├── patches/                   # pinned app-only patch and license note
     ├── tests/                     # public lifecycle tests
     └── emulator-tmp/              # generated checkout/build only, ignored, mode 700
@@ -69,6 +79,8 @@ scripts/emulator/setup.sh
 ```
 
 The fixed build target is `scripts/emulator/emulator-tmp/BekenEmulator`; no target path argument or environment export is used. Setup, start, and stop take the same advisory `flock` lock on `emulator_lamp.py`, so cooperating invocations cannot overlap. While holding that lock, setup also refuses whenever the per-checkout runtime exists, including a stale runtime after a natural emulator exit. Run `stop.sh` first; this prevents a rebuild or config change underneath an active diagnostic run.
+
+All three entry points source `preflight.sh`. Setup selects the command set before taking the lock; start and stop check Python before entering the helper. Missing commands are listed together with exit status 1. `setup.sh --help` remains available without the external toolchain.
 
 Setup performs these steps:
 
@@ -121,7 +133,7 @@ make -C scripts/emulator/emulator-tmp/BekenEmulator check
 
 Here, `make check` builds `unittests` when needed and executes it. In contrast, `make -j2 cli tests` in the public-baseline guide builds the CLI and test binaries; the subsequent `./unittests` runs only the unit-test binary.
 
-The 19 lifecycle tests use temporary script copies, fake emulators, real Bubblewrap sandboxes, and public synthetic inputs. They cover literal argument-free start, local config provisioning and permission repair, idempotent setup, setup refusal during an active run, pinned and unpinned starts, wrong-hash rejection, duplicate and concurrent lifecycle calls, concurrent setup and failed-clone rollback, read-only control/input tamper attempts, fail-closed missing or empty records, unknown files, dangling links, wall limits, observed SIGKILL escalation, and post-spawn cleanup.
+The 23 lifecycle tests use temporary script copies, fake emulators, real Bubblewrap sandboxes, and public synthetic inputs. They cover literal argument-free start, local config provisioning and permission repair, idempotent setup, setup refusal during an active run, pinned and unpinned starts, wrong-hash rejection, duplicate and concurrent lifecycle calls, concurrent setup and failed-clone rollback, read-only control/input tamper attempts, fail-closed missing or empty records, unknown files, dangling links, wall limits, observed SIGKILL escalation, and post-spawn cleanup. Preflight cases also cover missing-command diagnostics without filesystem or config changes, setup help without external tools, existing rebuilds without clone tools, and stop with only Python in `PATH`.
 
 The supervisor escalation test uses a direct-exec fake launcher so the fake emulator can ignore SIGINT/SIGTERM; the other lifecycle tests use real Bubblewrap. Upstream module tests can skip external fixture suites. In particular, the separate app-only synthetic fixture suite requires public fixtures through `BK7231N_APP_FIXTURE_DIR`; those fixtures are not embedded here, and `SKIP app_only` with zero checks is not a pass. Real app-image smoke and instruction-limit diagnostics are separate evidence steps recorded in [Emulator-assisted firmware diagnosis](emulator.md), not replacements for lamp-function acceptance.
 

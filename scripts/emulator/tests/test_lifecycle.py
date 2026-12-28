@@ -17,6 +17,10 @@ import unittest
 
 SOURCE_SCRIPT_DIR = Path(__file__).resolve().parent.parent
 CONTAINER_SIZE = 0x118F70
+PREFLIGHT_COMMANDS = (
+    "python3", "flock", "make", "g++", "grep", "mkdir", "chmod", "uname",
+    "git", "mktemp", "mv", "rm",
+)
 
 FAKE_EMULATOR = """#!/usr/bin/python3
 import signal
@@ -65,7 +69,7 @@ class LifecycleTest(unittest.TestCase):
         self.repo_root = self.temp / "repo"
         self.script_dir = self.repo_root / "scripts" / "emulator"
         self.script_dir.mkdir(parents=True)
-        for name in ("emulator_lamp.py", "start.sh", "stop.sh", "setup.sh"):
+        for name in ("emulator_lamp.py", "start.sh", "stop.sh", "setup.sh", "preflight.sh"):
             shutil.copy2(SOURCE_SCRIPT_DIR / name, self.script_dir / name)
         self.start_path = self.script_dir / "start.sh"
         self.stop_path = self.script_dir / "stop.sh"
@@ -123,12 +127,27 @@ class LifecycleTest(unittest.TestCase):
         environment = os.environ.copy()
         for name in (
             "BEKENEMULATOR_BIN", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
-            "EMULATOR_MAX_INSNS", "EMULATOR_WALL_SECONDS",
+            "EMULATOR_MAX_INSNS", "EMULATOR_WALL_SECONDS", "CXX",
         ):
             environment.pop(name, None)
         environment["HOME"] = str(self.home)
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
         return environment
+
+    def tool_environment(self, commands):
+        fake_bin = Path(tempfile.mkdtemp(prefix="tool-path-", dir=self.temp))
+        for name in commands:
+            executable = shutil.which(name)
+            if executable is None:
+                self.skipTest("host tool is required for the PATH fixture: " + name)
+            (fake_bin / name).symlink_to(executable)
+        environment = self.script_environment()
+        environment["PATH"] = str(fake_bin)
+        return environment, fake_bin
+
+    def without_tools(self, *missing):
+        commands = [name for name in PREFLIGHT_COMMANDS if name not in missing]
+        return self.tool_environment(commands)
 
     def run_script(self, script, *arguments, environment=None):
         return subprocess.run(
@@ -272,6 +291,71 @@ class LifecycleTest(unittest.TestCase):
         registered = self.register_emulator()
         self.assertEqual(registered.returncode, 0, registered.stderr)
         self.assertEqual(stat.S_IMODE(self.config_path.stat().st_mode), 0o600)
+
+    def test_setup_preflight_reports_missing_commands_without_side_effects(self):
+        config_before = self.config_path.read_bytes()
+        cases = [(name,) for name in PREFLIGHT_COMMANDS]
+        cases.append(("flock", "git", "make", "g++", "mktemp"))
+        for missing in cases:
+            with self.subTest(missing=missing):
+                environment, fake_bin = self.without_tools(*missing)
+                if "flock" not in missing:
+                    flock_path = fake_bin / "flock"
+                    flock_path.unlink()
+                    flock_path.write_text(
+                        "#!/bin/sh\nprintf 'called\\n' > \"$0.called\"\nexit 99\n",
+                        encoding="utf-8",
+                    )
+                    flock_path.chmod(0o755)
+                result = self.run_script(
+                    self.setup_path, "--app-image", self.input, environment=environment,
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                if "flock" not in missing:
+                    self.assertFalse((fake_bin / "flock.called").exists())
+                output = result.stdout + result.stderr
+                error_line = next(
+                    line for line in output.splitlines() if line.startswith("error:")
+                )
+                self.assertIn("missing required command(s)", error_line)
+                for name in missing:
+                    self.assertIn(name, error_line)
+                self.assertFalse(self.build_tmp.exists())
+                self.assertFalse(self.runtime.exists())
+                self.assertFalse(self.state_root.exists())
+                self.assertEqual(self.config_path.read_bytes(), config_before)
+
+        environment, _fake_bin = self.without_tools(*PREFLIGHT_COMMANDS)
+        helped = self.run_script(self.setup_path, "--help", environment=environment)
+        self.assertEqual(helped.returncode, 0, helped.stderr)
+        self.assertIn("Usage:", helped.stdout)
+        self.assertFalse(self.build_tmp.exists())
+        self.assertFalse(self.state_root.exists())
+        self.assertEqual(self.config_path.read_bytes(), config_before)
+
+    def test_start_and_stop_report_missing_python(self):
+        for script in (self.start_path, self.stop_path):
+            with self.subTest(script=script.name):
+                environment, _fake_bin = self.without_tools("python3")
+                result = self.run_script(script, environment=environment)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                output = result.stdout + result.stderr
+                self.assertIn("missing required command(s)", output)
+                self.assertIn("python3", output)
+                self.assertFalse(self.runtime.exists())
+                self.assertFalse(self.state_root.exists())
+
+    def test_stop_does_not_require_setup_tools(self):
+        environment, _fake_bin = self.tool_environment(("python3",))
+        result = self.run_script(self.stop_path, environment=environment)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("not running", result.stdout)
+
+    def test_existing_rebuild_does_not_require_clone_tools(self):
+        self.make_fake_source()
+        environment, _fake_bin = self.without_tools("git", "mktemp", "mv", "rm")
+        result = self.run_script(self.setup_path, "--jobs", "2", environment=environment)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("make") and shutil.which("flock"), "make and flock are required")
     def test_setup_provisions_empty_config_and_is_idempotent(self):

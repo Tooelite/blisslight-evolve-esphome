@@ -5,7 +5,15 @@ umask 077
 
 UPSTREAM_REPOSITORY=https://github.com/openshwprojects/BekenEmulator.git
 UPSTREAM_COMMIT=8b462686bb638d8a378c8f2f32b746cea8af7787
-SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+case $0 in
+    */*)
+        SCRIPT_DIR=${0%/*}
+        [ -n "$SCRIPT_DIR" ] || SCRIPT_DIR=/
+        ;;
+    *) SCRIPT_DIR=. ;;
+esac
+SCRIPT_DIR=$(CDPATH='' cd -- "$SCRIPT_DIR" && pwd -P)
+. "$SCRIPT_DIR/preflight.sh"
 TMP_DIR="$SCRIPT_DIR/emulator-tmp"
 DIRECTORY="$TMP_DIR/BekenEmulator"
 PATCH="$SCRIPT_DIR/patches/bk7231n-app-only.patch"
@@ -26,16 +34,15 @@ cleanup_staging() {
 trap cleanup_staging EXIT
 
 usage() {
-    cat <<'EOF'
-Usage:
-  setup.sh [--app-image /path/to/app-container.rbl] [--jobs N] [--force]
-
-Builds in the fixed scripts/emulator/emulator-tmp directory. An absent
-BekenEmulator checkout is cloned into an owned staging directory, patched,
-built, and then moved into place; an existing checkout is rebuilt without
-changing its source. The local config.json is created or updated idempotently.
---force passes -B to make.
-EOF
+    printf '%s\n' \
+        'Usage:' \
+        '  setup.sh [--app-image /path/to/app-container.rbl] [--jobs N] [--force]' \
+        '' \
+        'Builds in the fixed scripts/emulator/emulator-tmp directory. An absent' \
+        'BekenEmulator checkout is cloned into an owned staging directory, patched,' \
+        'built, and then moved into place; an existing checkout is rebuilt without' \
+        'changing its source. The local config.json is created or updated idempotently.' \
+        '--force passes -B to make.'
 }
 
 while [ "$#" -gt 0 ]; do
@@ -68,7 +75,23 @@ done
 case "$JOBS" in
     ''|*[!0-9]*|0) printf 'error: jobs must be a positive integer\n' >&2; exit 2 ;;
 esac
-command -v flock >/dev/null 2>&1 || { printf 'error: flock is required\n' >&2; exit 1; }
+CXX_COMMAND=${CXX:-g++}
+# Make expands CXX as words. Check its executable word without evaluating it.
+CXX_COMMAND=${CXX_COMMAND%%[[:space:]]*}
+if [ -z "$CXX_COMMAND" ]; then
+    printf 'error: CXX must name a compiler executable\n' >&2
+    exit 2
+fi
+if [ ! -e "$DIRECTORY" ] && [ ! -L "$DIRECTORY" ]; then
+    NEW_CHECKOUT=1
+    emulator_require_commands \
+        python3 flock make "$CXX_COMMAND" grep mkdir chmod uname \
+        git mktemp mv rm || exit 1
+else
+    NEW_CHECKOUT=0
+    emulator_require_commands \
+        python3 flock make "$CXX_COMMAND" grep mkdir chmod uname || exit 1
+fi
 
 # The Python lifecycle takes the same advisory lock on this inode. Setup,
 # start, and stop cannot overlap; setup also refuses every existing runtime.
@@ -93,6 +116,9 @@ if [ -e "$DIRECTORY" ] || [ -L "$DIRECTORY" ]; then
         exit 1
     }
 else
+    if [ "$NEW_CHECKOUT" -ne 1 ]; then
+        emulator_require_commands git mktemp mv rm || exit 1
+    fi
     STAGING=$(mktemp -d "$TMP_DIR/.BekenEmulator.new.XXXXXX")
     BUILD_DIR=$STAGING
     git clone --no-checkout "$UPSTREAM_REPOSITORY" "$STAGING"
