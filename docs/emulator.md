@@ -61,7 +61,7 @@ Keep firmware, credentials, readbacks, logs, captures, device identifiers and lo
 
 The legacy diagnostic used an explicit timer-v2 assumption and no forced MAC write. Under those conditions, the unchanged application completed PSK derivation, association and DHCP offer/ACK in the legacy virtual-peer model.
 
-A default `start.sh` run (no `network` section) uses `--unshare-net` and does not supply those legacy peer options, so it has not reproduced the result. This does not establish real radio or Wi-Fi CCMP behavior, a production timer fix, sustained stability or a working ESPHome API.
+A default `start.sh` run (no `network` section) uses `--unshare-net` and does not supply those legacy peer options, so it has not reproduced the result. A current smoke run with a `network` section and placeholder credentials confirmed the plumbing end to end: loader validation, app boot, peer attach with station/AP role negotiation and the active `6053:6053` forward. Association and DHCP still require the SSID/passphrase baked into the image, entered only in the local ignored `config.yaml`; they are never extracted, logged or committed. This does not establish real radio or Wi-Fi CCMP behavior, a production timer fix, sustained stability or a working ESPHome API.
 
 ## Public upstream baseline
 
