@@ -10,5 +10,9 @@ case $0 in
 esac
 SCRIPT_DIR=$(CDPATH='' cd -- "$SCRIPT_DIR" && pwd -P)
 . "$SCRIPT_DIR/preflight.sh"
+[ "$#" -eq 0 ] || {
+    printf 'error: stop.sh takes no arguments\n' >&2
+    exit 2
+}
 emulator_require_commands python3 || exit 1
-exec python3 "$SCRIPT_DIR/emulator_lamp.py" stop "$@"
+exec python3 "$SCRIPT_DIR/emulator_lamp.py" stop

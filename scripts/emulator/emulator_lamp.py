@@ -25,15 +25,20 @@ SCRIPT_PATH = Path(__file__).resolve()
 SCRIPT_DIR = SCRIPT_PATH.parent
 REPO_ROOT = SCRIPT_DIR.parent.parent
 CONFIG_PATH = SCRIPT_DIR / "config.json"
-STATE_ROOT = Path.home() / ".local" / "state" / "blisslight-evolve-esphome"
-RUNTIME_ID = hashlib.sha256(str(SCRIPT_DIR).encode("utf-8")).hexdigest()[:16]
-DEFAULT_RUNTIME = STATE_ROOT / ("emulator-" + RUNTIME_ID)
+PORTABLE_ROOT = SCRIPT_DIR / "emulator-tmp"
+DEFAULT_RUNTIME = PORTABLE_ROOT / "runtime"
+CONFIG_DEFAULTS = {
+    "expect_sha256": None,
+    "max_insns": 200000000,
+    "wall_seconds": 300,
+    "ready_seconds": 15,
+    "realtime": False,
+}
 READY_MARKERS = (
     "BK7231N app-only container:",
     "Validated application and RBL-header CRC:",
 )
 RUNTIME_FILES = {
-    "input.rbl",
     "launch.json",
     "supervisor.json",
     "state.json",
@@ -47,7 +52,6 @@ RUNTIME_UNLINK_ORDER = (
     ".launch.json.tmp",
     ".supervisor.json.tmp",
     ".state.json.tmp",
-    "input.rbl",
     "emulator.log",
     "launch.json",
     "state.json",
@@ -70,26 +74,35 @@ def inside(path, directory):
     return path == directory or directory in path.parents
 
 
+def validate_portable_root():
+    path = absolute_path(PORTABLE_ROOT)
+    if not os.path.lexists(path):
+        return path
+    if path.is_symlink() or not path.is_dir():
+        raise LampError("emulator-tmp must be a real directory, not a symlink")
+    info = path.stat()
+    if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise LampError("emulator-tmp must be owned by the user with mode 700")
+    return path.resolve(strict=True)
+
+
 def validate_runtime_path(value):
     path = absolute_path(value)
     expected = absolute_path(DEFAULT_RUNTIME)
-    if path != expected and path != expected.resolve(strict=False):
+    if path != expected:
         raise LampError("runtime path is fixed for this checkout")
-    if os.path.lexists(STATE_ROOT):
-        if STATE_ROOT.is_symlink() or not STATE_ROOT.is_dir():
-            raise LampError("emulator state root must be a real directory, not a symlink")
-        info = STATE_ROOT.stat()
-        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
-            raise LampError("emulator state root must be owned by the user with mode 700")
-    state_root = STATE_ROOT.resolve(strict=False)
+    portable_root = validate_portable_root()
     if os.path.lexists(path):
         if path.is_symlink() or not path.is_dir():
             raise LampError("runtime must be a real directory, not a symlink")
+        info = path.stat()
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise LampError("runtime must be owned by the user with mode 700")
         path = path.resolve(strict=True)
     else:
-        path = state_root / path.name
-    if path.parent != state_root or inside(path, REPO_ROOT) or path in (Path("/"), Path.home()):
-        raise LampError("runtime must be the fixed external private directory")
+        path = portable_root / path.name
+    if path.parent != portable_root or path.name != DEFAULT_RUNTIME.name:
+        raise LampError("runtime must be the fixed portable directory")
     return path
 
 
@@ -104,24 +117,22 @@ def lifecycle_lock():
         os.close(descriptor)
 
 
-def prepare_state_root():
-    if not os.path.lexists(STATE_ROOT):
+def prepare_portable_root():
+    if not os.path.lexists(PORTABLE_ROOT):
         try:
-            STATE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=False)
+            PORTABLE_ROOT.mkdir(mode=0o700, exist_ok=False)
         except FileExistsError:
             pass
-    validate_runtime_path(DEFAULT_RUNTIME)
+    validate_portable_root()
 
 
 def check_setup_idle():
     if os.path.lexists(DEFAULT_RUNTIME):
         raise LampError("emulator runtime exists; run scripts/emulator/stop.sh before setup.sh")
-    if os.path.lexists(STATE_ROOT):
-        validate_runtime_path(DEFAULT_RUNTIME)
 
 
 def prepare_runtime():
-    prepare_state_root()
+    prepare_portable_root()
     path = validate_runtime_path(DEFAULT_RUNTIME)
     if os.path.lexists(path):
         raise LampError("runtime already exists; run stop first")
@@ -139,11 +150,17 @@ def prepare_runtime():
 
 def prepare_input(value):
     if not isinstance(value, str) or not value.strip():
-        raise LampError("app_image is missing; run setup.sh --app-image or edit config.json")
-    path = absolute_path(value, SCRIPT_DIR).resolve(strict=True)
-    info = path.stat()
-    if inside(path, REPO_ROOT):
-        raise LampError("input must stay outside the repository")
+        raise LampError("app_image is missing or invalid in config.json")
+    try:
+        path = absolute_path(value, SCRIPT_DIR).resolve(strict=True)
+        info = path.stat()
+    except OSError as error:
+        raise LampError("app_image does not resolve to a readable file in config.json") from error
+    portable_root = absolute_path(PORTABLE_ROOT).resolve(strict=False)
+    if inside(path, REPO_ROOT) and not inside(path, portable_root):
+        raise LampError("repo-internal input must stay inside ignored emulator-tmp")
+    if inside(path, absolute_path(DEFAULT_RUNTIME).resolve(strict=False)):
+        raise LampError("input must not be inside the runtime directory")
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
         raise LampError("input must be a regular file owned by the user")
     if stat.S_IMODE(info.st_mode) & 0o077:
@@ -153,8 +170,10 @@ def prepare_input(value):
     return path
 
 
-def read_emulator_config():
+def read_emulator_config(required=False):
     if not os.path.lexists(CONFIG_PATH):
+        if required:
+            raise LampError("config.json is missing; run setup.sh and configure app_image")
         return {}
     info = CONFIG_PATH.lstat()
     if (CONFIG_PATH.is_symlink() or not stat.S_ISREG(info.st_mode) or
@@ -201,9 +220,15 @@ def register_emulator(value, app_image=None):
         emulator_setting = str(emulator)
     config["emulator_path"] = emulator_setting
     if app_image is not None:
-        config["app_image"] = str(prepare_input(app_image))
+        image = prepare_input(app_image)
+        try:
+            image_setting = str(image.relative_to(SCRIPT_DIR))
+        except ValueError:
+            image_setting = str(image)
+        config["app_image"] = image_setting
     config.setdefault("app_image", None)
-    config.setdefault("expect_sha256", None)
+    for key, value in CONFIG_DEFAULTS.items():
+        config.setdefault(key, value)
     write_emulator_config(config)
     print("Emulator and local configuration are ready.")
 
@@ -359,10 +384,6 @@ def cleanup_runtime(runtime):
         except FileNotFoundError:
             pass
     runtime.rmdir()
-    try:
-        STATE_ROOT.rmdir()
-    except OSError:
-        pass
 
 
 def validate_process_records(records):
@@ -386,8 +407,7 @@ def terminate_records(records):
 
 def stop_runtime_locked():
     if not os.path.lexists(DEFAULT_RUNTIME):
-        if os.path.lexists(STATE_ROOT):
-            validate_runtime_path(DEFAULT_RUNTIME)
+        validate_runtime_path(DEFAULT_RUNTIME)
         print("Emulator is not running; no runtime present.")
         return
     runtime = validate_runtime_path(DEFAULT_RUNTIME)
@@ -424,22 +444,27 @@ def cleanup_failed_start(runtime, process, supervisor_record):
     cleanup_runtime(runtime)
 
 
-def start_runtime_locked(args):
+def start_runtime_locked():
     runtime = None
     process = None
     supervisor_record = None
     try:
-        config = read_emulator_config()
+        config = read_emulator_config(required=True)
         source = prepare_input(config.get("app_image"))
         emulator = prepare_emulator(config.get("emulator_path"))
-        expected_value = (args.expect_sha256 if args.expect_sha256 is not None
-                          else config.get("expect_sha256"))
+        expected_value = config.get("expect_sha256")
         if expected_value is not None and not isinstance(expected_value, str):
             raise LampError("expect_sha256 must be a string or null")
         expected = expected_value.lower() if expected_value is not None else None
         if expected is not None and (
                 len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected)):
             raise LampError("expect_sha256 must contain exactly 64 hexadecimal characters")
+        max_insns = config_positive_integer(config, "max_insns")
+        wall_seconds = config_positive_integer(config, "wall_seconds")
+        ready_seconds = config_positive_integer(config, "ready_seconds")
+        realtime = config.get("realtime", CONFIG_DEFAULTS["realtime"])
+        if type(realtime) is not bool:
+            raise LampError("realtime must be a boolean")
         pinned = expected is not None
         actual = sha256_file(source)
         if pinned and not hmac.compare_digest(actual, expected):
@@ -447,19 +472,13 @@ def start_runtime_locked(args):
         bwrap = "/usr/bin/bwrap"
         if not Path(bwrap).is_file() or not os.access(bwrap, os.X_OK):
             raise LampError("bwrap is required at /usr/bin/bwrap")
-        runtime = prepare_runtime()
-        runtime_input = runtime / "input.rbl"
-        with source.open("rb") as source_handle, runtime_input.open("xb") as runtime_handle:
-            shutil.copyfileobj(source_handle, runtime_handle)
-        runtime_input.chmod(0o600)
-        if sha256_file(runtime_input) != actual:
-            raise LampError("runtime input copy failed identity verification")
         if not pinned:
             print("warning: input identity is unpinned; SHA-256 is recorded for traceability only", file=sys.stderr)
+        runtime = prepare_runtime()
 
         launch = {
             "version": 1,
-            "input": str(runtime_input),
+            "input": str(source),
             "input_sha256": actual,
             "input_sha256_pinned": pinned,
             "input_size": CONTAINER_SIZE,
@@ -468,9 +487,9 @@ def start_runtime_locked(args):
             "bwrap": bwrap,
             "runtime": str(runtime),
             "scratch": str(runtime / "scratch"),
-            "max_insns": args.max_insns,
-            "wall_seconds": args.wall_seconds,
-            "realtime": args.realtime,
+            "max_insns": max_insns,
+            "wall_seconds": wall_seconds,
+            "realtime": realtime,
         }
         write_json(runtime / "launch.json", launch)
         write_json(runtime / "state.json", {
@@ -484,8 +503,8 @@ def start_runtime_locked(args):
             "input_sha256_pinned": pinned,
             "input_size": CONTAINER_SIZE,
             "emulator_sha256": launch["emulator_sha256"],
-            "max_insns": args.max_insns,
-            "wall_seconds": args.wall_seconds,
+            "max_insns": max_insns,
+            "wall_seconds": wall_seconds,
         })
 
         log_path = runtime / "emulator.log"
@@ -504,7 +523,7 @@ def start_runtime_locked(args):
         supervisor_record = process_record(process.pid)
         write_json(runtime / "supervisor.json", supervisor_record)
 
-        deadline = time.monotonic() + args.ready_seconds
+        deadline = time.monotonic() + ready_seconds
         while time.monotonic() < deadline:
             process.poll()
             state = read_json(runtime / "state.json")
@@ -533,9 +552,9 @@ def start_runtime_locked(args):
         raise
 
 
-def start_runtime(args):
+def start_runtime():
     with lifecycle_lock():
-        return start_runtime_locked(args)
+        return start_runtime_locked()
 
 
 def markers_present(path):
@@ -641,11 +660,11 @@ def supervise(runtime_value):
         time.sleep(0.05)
 
 
-def positive_integer(value):
-    parsed = int(value)
-    if parsed <= 0:
-        raise argparse.ArgumentTypeError("must be a positive integer")
-    return parsed
+def config_positive_integer(config, key):
+    value = config.get(key, CONFIG_DEFAULTS[key])
+    if type(value) is not int or value <= 0:
+        raise LampError(key + " must be a positive integer")
+    return value
 
 
 def build_parser():
@@ -653,12 +672,7 @@ def build_parser():
     commands = parser.add_subparsers(dest="command", required=True)
 
     start = commands.add_parser("start", help="start a bounded isolated emulator")
-    start.add_argument("--expect-sha256", help="optional override for the configured SHA-256 pin")
-    start.add_argument("--max-insns", type=positive_integer, default=200000000)
-    start.add_argument("--wall-seconds", type=positive_integer, default=300)
-    start.add_argument("--ready-seconds", type=positive_integer, default=15)
-    start.add_argument("--realtime", action="store_true")
-    start.set_defaults(function=start_runtime)
+    start.set_defaults(function=lambda args: start_runtime())
 
     stop = commands.add_parser("stop", help="stop the emulator and remove its private runtime")
     stop.set_defaults(function=lambda args: stop_runtime())

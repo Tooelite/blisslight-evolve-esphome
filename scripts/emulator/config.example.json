@@ -1,5 +1,9 @@
 {
-  "app_image": "/absolute/external/path/to/app-container.rbl",
+  "app_image": null,
   "emulator_path": "emulator-tmp/BekenEmulator/bekensim",
-  "expect_sha256": null
+  "expect_sha256": null,
+  "max_insns": 200000000,
+  "wall_seconds": 300,
+  "ready_seconds": 15,
+  "realtime": false
 }

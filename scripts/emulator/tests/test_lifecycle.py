@@ -77,9 +77,8 @@ class LifecycleTest(unittest.TestCase):
         self.setup_path = self.script_dir / "setup.sh"
         self.config_path = self.script_dir / "config.json"
         self.build_tmp = self.script_dir / "emulator-tmp"
-        runtime_id = hashlib.sha256(str(self.script_dir.resolve()).encode("utf-8")).hexdigest()[:16]
         self.state_root = self.home / ".local" / "state" / "blisslight-evolve-esphome"
-        self.runtime = self.state_root / ("emulator-" + runtime_id)
+        self.runtime = self.build_tmp / "runtime"
 
         self.input = self.temp / "input.rbl"
         self.input.write_bytes(b"\0" * CONTAINER_SIZE)
@@ -161,14 +160,13 @@ class LifecycleTest(unittest.TestCase):
 
     def start(self, *extra, expected_hash=None, with_expected_hash=True, wall_seconds=30):
         expected = (expected_hash or self.input_hash) if with_expected_hash else None
-        self.write_config(expect_sha256=expected)
-        return self.run_script(
-            self.start_path,
-            "--max-insns", "1000000",
-            "--wall-seconds", str(wall_seconds),
-            "--ready-seconds", "5",
-            *extra,
+        self.write_config(
+            expect_sha256=expected,
+            max_insns=1000000,
+            wall_seconds=wall_seconds,
+            ready_seconds=5,
         )
+        return self.run_script(self.start_path, *extra)
 
     def stop(self):
         return self.run_script(self.stop_path)
@@ -183,6 +181,7 @@ class LifecycleTest(unittest.TestCase):
     def make_fake_source(self):
         source = self.build_tmp / "BekenEmulator"
         (source / "src" / "beken").mkdir(parents=True)
+        self.build_tmp.chmod(0o700)
         (source / "src" / "beken" / "beken_app_only.cpp").write_text(
             "/* public setup fixture */\n", encoding="utf-8"
         )
@@ -231,7 +230,7 @@ class LifecycleTest(unittest.TestCase):
         self.assertTrue(state["input_sha256_pinned"])
         self.assertEqual(state["input_sha256"], self.input_hash)
         self.assertTrue((self.runtime / "scratch" / "emulator.scratch").is_file())
-        self.assertFalse((self.repo_root / "scripts" / "emulator" / "emulator-tmp" / "runtime").exists())
+        self.assertEqual(self.runtime.parent, self.build_tmp)
 
         duplicate = self.start()
         self.assertNotEqual(duplicate.returncode, 0)
@@ -463,6 +462,7 @@ class LifecycleTest(unittest.TestCase):
     def test_emulator_cannot_modify_control_files_or_input(self):
         self.write_fake("""#!/usr/bin/python3
 import signal
+import sys
 import time
 from pathlib import Path
 
@@ -473,14 +473,16 @@ def stop(_signum, _frame):
 signal.signal(signal.SIGINT, stop)
 signal.signal(signal.SIGTERM, stop)
 runtime = Path.cwd().parent
+paths = [runtime / name for name in ("launch.json", "supervisor.json", "state.json")]
+paths.append(Path(sys.argv[-1]))
 results = []
-for name in ("launch.json", "supervisor.json", "state.json", "input.rbl"):
+for path in paths:
     try:
-        (runtime / name).write_text("tampered", encoding="utf-8")
+        path.write_text("tampered", encoding="utf-8")
     except OSError:
-        results.append(name + ":blocked")
+        results.append(path.name + ":blocked")
     else:
-        results.append(name + ":writable")
+        results.append(path.name + ":writable")
 Path("tamper-result").write_text("\\n".join(results), encoding="utf-8")
 print("BK7231N app-only container: synthetic lifecycle fixture", flush=True)
 print("Validated application and RBL-header CRC: synthetic lifecycle fixture", flush=True)
@@ -497,7 +499,7 @@ while running:
             "state.json:blocked",
             "input.rbl:blocked",
         ])
-        self.assertEqual(hashlib.sha256((self.runtime / "input.rbl").read_bytes()).hexdigest(), self.input_hash)
+        self.assertEqual(hashlib.sha256(self.input.read_bytes()).hexdigest(), self.input_hash)
         json.loads((self.runtime / "state.json").read_text(encoding="utf-8"))
         json.loads((self.runtime / "supervisor.json").read_text(encoding="utf-8"))
         self.assertEqual(self.stop().returncode, 0)
@@ -606,16 +608,14 @@ command = arguments[index + 2:]
 os.execv(command[0], command)
 """, encoding="utf-8")
         fake_bwrap.chmod(0o755)
-        self.state_root.mkdir(parents=True, mode=0o700)
+        self.build_tmp.mkdir(parents=True, mode=0o700)
+        self.build_tmp.chmod(0o700)
         self.runtime.mkdir(mode=0o700)
         scratch = self.runtime / "scratch"
         scratch.mkdir(mode=0o700)
-        runtime_input = self.runtime / "input.rbl"
-        shutil.copy2(self.input, runtime_input)
-        runtime_input.chmod(0o600)
         launch = {
             "version": 1,
-            "input": str(runtime_input),
+            "input": str(self.input.resolve()),
             "emulator": str(self.emulator),
             "bwrap": str(fake_bwrap),
             "runtime": str(self.runtime),
@@ -693,7 +693,8 @@ os.execv(command[0], command)
                 supervisor_process.wait(timeout=5)
 
     def test_stop_rejects_dangling_runtime_symlink(self):
-        self.state_root.mkdir(parents=True, mode=0o700)
+        self.build_tmp.mkdir(parents=True, mode=0o700)
+        self.build_tmp.chmod(0o700)
         self.runtime.symlink_to(self.temp / "absent", target_is_directory=True)
         result = self.stop()
         self.assertNotEqual(result.returncode, 0)

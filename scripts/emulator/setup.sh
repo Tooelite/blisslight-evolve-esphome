@@ -36,7 +36,7 @@ trap cleanup_staging EXIT
 usage() {
     printf '%s\n' \
         'Usage:' \
-        '  setup.sh [--app-image /path/to/app-container.rbl] [--jobs N] [--force]' \
+        '  setup.sh [--app-image /path/to/image] [--jobs N] [--force]' \
         '' \
         'Builds in the fixed scripts/emulator/emulator-tmp directory. An absent' \
         'BekenEmulator checkout is cloned into an owned staging directory, patched,' \
