@@ -64,6 +64,8 @@ install -m 600 scripts/emulator/config.example.json scripts/emulator/config.json
 | `emulator_path` | Written by `setup.sh`. Relative paths are resolved from `scripts/emulator/`, so the script directory and `emulator-tmp/` can be moved together while stopped. |
 | `expect_sha256` | Optional external identity pin: `null` or 64 hexadecimal characters. A CLI `--expect-sha256` overrides this value for one start. |
 
+A 2 MiB full backup is not a valid `app_image` for this start path; use the complete encoded app container described above.
+
 Private files must use exact mode `600`. For `app_image` and `config.json`, start validates user ownership and rejects every group/other permission bit, but does not enforce the exact owner bits; set mode `600` explicitly rather than relying on that minimum check. The configuration file must also be a non-symlink regular file. Start rejects insecure permissions with a `chmod 600` hint. Setup repairs an existing regular config to mode `600` before updating it, but rejects symlinks and files owned by another user.
 
 ## Install or rebuild

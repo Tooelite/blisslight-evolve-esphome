@@ -66,7 +66,7 @@ App-only boot, association/DHCP, GPIO initialization, or a live process does not
 
 ## Composite-image boot-path diagnosis
 
-A separately labeled composite input extends emulator coverage beyond the app-only run after lamp-function acceptance. The [reconstructed own-device image](#own-device-full-dump) is also available for a separately labeled diagnostic run.
+A separately labeled composite input extends emulator coverage beyond the app-only run after lamp-function acceptance. The [reconstructed own-device image](#own-device-full-dump) is also planned for a separately labeled diagnostic run after lamp-function acceptance; it is not an input for the current app-only `start.sh`.
 
 **Composite construction.** Copy the public 2 MiB donor dump from `firmware/recovery/` and replace only the app partition (offset `0x011000`, Tuya default layout) with the decrypted application from the verified private reference UF2, applying Beken CRC16 striping exactly as ltchiptool does on hardware. Bootloader, OTA/download, calibration, and storage regions remain unchanged donor bytes. A simple byte concatenation, a UF2 renamed to BIN, or padding with assumed contents is not a composite under this section.
 
