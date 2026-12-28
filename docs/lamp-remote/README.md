@@ -51,6 +51,29 @@ Zielgeraet: Debian-Desktop mit XFCE.
 - Webserver/Anzeige: Flask (kein zusaetzliches UI-Framework, vanilla JS mit `fetch()`-Polling als einzigem "AJAX"), bindet nur `127.0.0.1`, Default-Port `ui.port: 8080` (in der YAML aenderbar). Browser oeffnet `http://127.0.0.1:<ui.port>`; kein Autostart des Browsers, kein Kiosk.
 - Preflight im `start.sh` (portabler Start): prueft `python3` und die Pakete `aioesphomeapi`, `flask`, `pyyaml`; ein vorhandener `.venv` neben der App wird automatisch verwendet. Sonst klare Fehlermeldung und Abbruch - die App startet nur bei korrekter `config.local.yaml`.
 
+## Ableitungen aus der Android-App (Bliss Lite) - Verhalten und Aufteilung
+
+Quelle: [Tooelite/blisslight-evolve-esphome-android](https://github.com/Tooelite/blisslight-evolve-esphome-android) (`EspHomeLink.kt`, `EspHomeSession.kt`, `LampViewModel.kt`, `LampEntities.kt`, `LampUiState.kt`). Nur die fuer Lamp Remote relevanten Punkte, mit Augenmass (kein Overengineering):
+
+### Reconnect-Verhalten (uebernommen)
+
+- Exponentieller Backoff: Start 1 s, verdoppeln, Deckel bei 16 s; nach 30 s stabiler Verbindung Reset auf 1 s (`scheduleReconnect()` im LampViewModel).
+- Keepalive: Ping alle 20 s ueber die offene Session (`EspHomeLink.observe`), damit tote Verbindungen erkannt werden.
+- Connect-Timeouts: 5 s API-Connect, 12 s Session-Open (Socket-Call).
+- Statusunterscheidung im UI: connected / connecting / reconnecting (mit aktuellem Backoff) statt nur binär; die Android-App kennt u. a. VERIFICATION_REQUIRED und DIFFERENT_DEVICE.
+
+### Darstellung / Aufteilung (uebernommen)
+
+- Entities nach Funktion gruppieren, nicht als Roh-Liste: Output-Mapping NEBULA / LASER / MOTOR mit erwarteten object-ids (`rgb_light`, `star_laser`, `star_motor`; Label = Anzeigename).
+- Kabel-Button als eigener Status (pressed/released) prominent anzeigen - direkt nutzbar fuer die USB-C-Button-Untersuchung in der [Emulator-Roadmap](evolve/emulator-roadmap.md).
+- Command-Feedback in der UI (Erfolg/Fehler eines Service-Calls sichtbar), nicht fire-and-forget.
+- Geraete-Identitaet anzeigen (Name, ESPHome-Version, MAC aus `device_info`) zur Kontrolle, dass man die richtige Lampe erwischt.
+
+### Bewusst nicht uebernommen
+
+- mDNS-Discovery, Szenen, Timer, Demo-Modus, Identitaets-Flow mit "Geraet vergessen" - Lamp Remote hat einen festen Host + Key aus der Config.
+- FLAG_SECURE-Aequivalent (Android-Screenshot-Schutz) - im lokalen Browser nicht sinnvoll.
+
 ## Abgrenzung
 
 - Kein Ersatz fuer die Android-App (Bliss Lite) und fuer Home Assistant; reines Entwickler-/Diagnose-Werkzeug.
