@@ -18,3 +18,12 @@ emulator_require_commands() {
     fi
     return 0
 }
+
+emulator_require_yaml() {
+    if ! python3 -c 'import yaml' >/dev/null 2>&1; then
+        printf 'error: missing required Python module: yaml (PyYAML)\n' >&2
+        printf 'Install python3-yaml or use a Python environment with PyYAML; see docs/emulator-setup.md#prerequisites.\n' >&2
+        return 1
+    fi
+    return 0
+}

@@ -41,7 +41,7 @@ usage() {
         'Builds in the fixed scripts/emulator/emulator-tmp directory. An absent' \
         'BekenEmulator checkout is cloned into an owned staging directory, patched,' \
         'built, and then moved into place; an existing checkout is rebuilt without' \
-        'changing its source. The local config.json is created or updated idempotently.' \
+        'changing its source. The local config.yaml is created or updated idempotently.' \
         '--force passes -B to make.'
 }
 
@@ -92,6 +92,7 @@ else
     emulator_require_commands \
         python3 flock make "$CXX_COMMAND" grep mkdir chmod uname || exit 1
 fi
+emulator_require_yaml || exit 1
 
 # The Python lifecycle takes the same advisory lock on this inode. Setup,
 # start, and stop cannot overlap; setup also refuses every existing runtime.

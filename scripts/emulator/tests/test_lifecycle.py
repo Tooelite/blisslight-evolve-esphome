@@ -15,6 +15,8 @@ import tempfile
 import time
 import unittest
 
+import yaml
+
 SOURCE_SCRIPT_DIR = Path(__file__).resolve().parent.parent
 CONTAINER_SIZE = 0x118F70
 PREFLIGHT_COMMANDS = (
@@ -71,14 +73,15 @@ class LifecycleTest(unittest.TestCase):
         self.script_dir.mkdir(parents=True)
         for name in (
             "emulator_lamp.py", "start.sh", "stop.sh", "setup.sh", "preflight.sh",
-            "config.example.json",
+            "config.example.yaml",
         ):
             shutil.copy2(SOURCE_SCRIPT_DIR / name, self.script_dir / name)
         self.start_path = self.script_dir / "start.sh"
         self.stop_path = self.script_dir / "stop.sh"
         self.helper_path = self.script_dir / "emulator_lamp.py"
         self.setup_path = self.script_dir / "setup.sh"
-        self.config_path = self.script_dir / "config.json"
+        self.config_path = self.script_dir / "config.yaml"
+        self.legacy_config_path = self.script_dir / "config.json"
         self.build_tmp = self.script_dir / "emulator-tmp"
         self.state_root = self.home / ".local" / "state" / "blisslight-evolve-esphome"
         self.runtime = self.build_tmp / "runtime"
@@ -113,6 +116,11 @@ class LifecycleTest(unittest.TestCase):
         self.emulator.write_text(content, encoding="utf-8")
         self.emulator.chmod(0o755)
 
+    def read_config(self):
+        value = yaml.safe_load(self.config_path.read_text(encoding="utf-8"))
+        self.assertIsInstance(value, dict)
+        return value
+
     def write_config(self, **overrides):
         config = {
             "app_image": str(self.input),
@@ -124,9 +132,12 @@ class LifecycleTest(unittest.TestCase):
             "expect_sha256": self.input_hash,
         }
         if self.config_path.exists():
-            config = json.loads(self.config_path.read_text(encoding="utf-8"))
+            config = self.read_config()
         config.update(overrides)
-        self.config_path.write_text(json.dumps(config, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        self.config_path.write_text(
+            yaml.safe_dump(config, sort_keys=True, default_flow_style=False),
+            encoding="utf-8",
+        )
         self.config_path.chmod(0o600)
 
     def script_environment(self):
@@ -146,7 +157,14 @@ class LifecycleTest(unittest.TestCase):
             executable = shutil.which(name)
             if executable is None:
                 self.skipTest("host tool is required for the PATH fixture: " + name)
-            (fake_bin / name).symlink_to(executable)
+            if name == "python3":
+                (fake_bin / name).write_text(
+                    "#!/bin/sh\nexec {} \"$@\"\n".format(shlex.quote(sys.executable)),
+                    encoding="utf-8",
+                )
+                (fake_bin / name).chmod(0o755)
+            else:
+                (fake_bin / name).symlink_to(executable)
         environment = self.script_environment()
         environment["PATH"] = str(fake_bin)
         return environment, fake_bin
@@ -290,7 +308,7 @@ class LifecycleTest(unittest.TestCase):
         registered = self.register_emulator()
         self.assertEqual(registered.returncode, 0, registered.stderr)
         self.assertEqual(stat.S_IMODE(self.config_path.stat().st_mode), 0o600)
-        config = json.loads(self.config_path.read_text(encoding="utf-8"))
+        config = self.read_config()
         self.assertEqual(config["app_image"], str(self.input.resolve()))
         self.assertEqual(config["emulator_path"], str(self.emulator.resolve()))
         self.assertEqual(config["emulator_args"][-1], "{app_image}")
@@ -307,16 +325,20 @@ class LifecycleTest(unittest.TestCase):
         self.assertFalse(self.runtime.exists())
 
     def test_registration_repairs_existing_config_permissions(self):
-        legacy = json.loads(self.config_path.read_text(encoding="utf-8"))
+        legacy = self.read_config()
         legacy.pop("emulator_args")
         legacy.pop("emulator_env")
         legacy.update(max_insns=0, realtime=False)
-        self.config_path.write_text(json.dumps(legacy), encoding="utf-8")
-        self.config_path.chmod(0o644)
+        self.config_path.unlink()
+        self.legacy_config_path.write_text(json.dumps(legacy), encoding="utf-8")
+        self.legacy_config_path.chmod(0o644)
         registered = self.register_emulator()
         self.assertEqual(registered.returncode, 0, registered.stderr)
         self.assertEqual(stat.S_IMODE(self.config_path.stat().st_mode), 0o600)
-        migrated = json.loads(self.config_path.read_text(encoding="utf-8"))
+        self.assertFalse(self.legacy_config_path.exists())
+        migrated = self.read_config()
+        self.assertEqual(migrated["app_image"], legacy["app_image"])
+        self.assertEqual(migrated["emulator_path"], legacy["emulator_path"])
         self.assertEqual(migrated["emulator_env"]["EMU_MAX_INSNS"], "0")
         self.assertNotIn("max_insns", migrated)
         self.assertNotIn("realtime", migrated)
@@ -395,7 +417,7 @@ class LifecycleTest(unittest.TestCase):
         second = self.run_script(self.setup_path, "--jobs", "2")
         self.assertEqual(second.returncode, 0, second.stderr)
 
-        config = json.loads(self.config_path.read_text(encoding="utf-8"))
+        config = self.read_config()
         self.assertEqual(config["emulator_path"], "emulator-tmp/BekenEmulator/bekensim")
         self.assertEqual(config["app_image"], str(self.input.resolve()))
         self.assertIsNone(config["expect_sha256"])

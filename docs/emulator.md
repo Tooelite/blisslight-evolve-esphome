@@ -12,14 +12,14 @@ The current input is app-only. It is not a complete 2 MiB flash dump and cannot 
 
 ## Project installation
 
-Install the pinned and patched emulator and create the ignored local JSON configuration with:
+Install the pinned and patched emulator and create the ignored local YAML configuration with:
 
 ```bash
 scripts/emulator/setup.sh
-# Edit scripts/emulator/config.json and set app_image before start.sh.
+# Edit scripts/emulator/config.yaml and set app_image before start.sh.
 ```
 
-Setup builds under `scripts/emulator/emulator-tmp/` and writes `scripts/emulator/config.json` with the image and emulator paths, the emulator arguments and environment, the optional `expect_sha256` pin, and the lifecycle limits. On a blank system the provisioned `app_image` is `null`; start refuses it until the user configures a valid file. Start requires the config and uses its exact image path directly read-only, without copying or searching for an image. A repo-internal source must stay inside ignored `emulator-tmp/`. Start and stop accept no arguments and read all public settings from that file:
+Setup builds under `scripts/emulator/emulator-tmp/` and writes `scripts/emulator/config.yaml` with the image and emulator paths, the emulator arguments and environment, the optional `expect_sha256` pin, and the lifecycle limits. On a blank system the provisioned `app_image` is `null`; start refuses it until the user configures a valid file. Start requires the config and uses its exact image path directly read-only, without copying or searching for an image. A repo-internal source must stay inside ignored `emulator-tmp/`. Start and stop accept no arguments and read all public settings from that file:
 
 ```bash
 scripts/emulator/start.sh
@@ -39,14 +39,14 @@ make -j2 cli tests
 ./unittests
 ```
 
-This manual sequence is not the project installation: it neither applies the project patch nor creates `scripts/emulator/config.json`. It tests only the public baseline of the checkout being tested and does not load or validate the Evolve ESPHome application. The project patch is published under `scripts/emulator/patches/`. Private values must stay out of tracked files; any repo-internal image, log, or runtime state is confined to ignored `scripts/emulator/emulator-tmp/`.
+This manual sequence is not the project installation: it neither applies the project patch nor creates `scripts/emulator/config.yaml`. It tests only the public baseline of the checkout being tested and does not load or validate the Evolve ESPHome application. The project patch is published under `scripts/emulator/patches/`. Private values must stay out of tracked files; any repo-internal image, log, or runtime state is confined to ignored `scripts/emulator/emulator-tmp/`.
 
 ## Evidence matrix
 
 | Area | Established | Not established |
 | --- | --- | --- |
 | Application input | The decrypted application matches an independent official [`ltchiptool`](https://github.com/libretiny-eu/ltchiptool) decode byte for byte. Application/header CRCs and the RBL data hash pass. The reconstructed own-device archive is verified offline and must remain labeled as reconstructed. | Full-boot and OTA validation with that reconstructed image; a direct verified sector-0/full-range UART read; physical restoration |
-| CPU/startup | The LibreTiny 1.14.0 application executes real ARM instructions. Bounded runs completed without a fatal emulator error or reset-counter entry. Diagnostic runs with 10M, 50M, 100M, and 200M instruction caps exited with code 0 before their 30-second wall limit; observed runtime increased with the cap, supporting enforcement of the configured limit. A comparison run measured 1.42 seconds at 200M and 0.84 seconds at 100M, confirming the cap as the exit cause. With `emulator_env.EMU_MAX_INSNS` set to `"0"`, the same portable app image then remained alive through 5- and 15-second checks with `exit_code: null` and no finish markers, and was left running under `wall_seconds: 300`. After the config-driven refactor, a new real run passed 0-, 5-, and 15-second checks with the configured command and environment, an unchanged source hash, and clean stop cleanup. | Long-duration RTOS/ESPHome stability and exact long-run instruction accounting; the 15-second check is not a long-term or API test |
+| CPU/startup | The LibreTiny 1.14.0 application executes real ARM instructions. Bounded runs completed without a fatal emulator error or reset-counter entry. Diagnostic runs with 10M, 50M, 100M, and 200M instruction caps exited with code 0 before their 30-second wall limit; observed runtime increased with the cap, supporting enforcement of the configured limit. A comparison run measured 1.42 seconds at 200M and 0.84 seconds at 100M, confirming the cap as the exit cause. With `emulator_env.EMU_MAX_INSNS` set to `"0"`, the same portable app image then remained alive through 5- and 15-second checks with `exit_code: null` and no finish markers, and was left running under `wall_seconds: 300`. After the config-driven refactor, a new real run passed 0-, 5-, and 15-second checks with the configured command and environment, an unchanged source hash, and clean stop cleanup. The YAML-migrated local config passed the same real-run and cleanup checks. | Long-duration RTOS/ESPHome stability and exact long-run instruction accounting; the 15-second check is not a long-term or API test |
 | Script lifecycle | An earlier unpinned real-app diagnostic start emitted the warning, verified loader markers, reached the LibreTiny banner with live isolated process groups, and used the then-current external runtime copy. Stop removed the process groups and runtime; repeated stop was idempotent. After the portable refactor, the public lifecycle tests pass with synthetic inputs and fake emulators, covering the portable runtime path, config-only limits, direct read-only source use without an image copy, read-only control state, fail-closed records, concurrency, active-run setup refusal, rollback, and verified removal of only `emulator-tmp/runtime/`. | Approved identity from unpinned starts; long-duration stability and API-based status. This is not lamp-function acceptance |
 | Wi-Fi/IP | Historical experiment predating the current scripts: under an explicit timer-v2 diagnostic assumption and without a forced MAC write, the unchanged application completed PSK derivation, association, and DHCP offer/ACK in the legacy virtual-peer model. | Reproduction through the current `start.sh`, a production timer correction, real radio/CCMP behavior, sustained network stability, and API reachability |
 | ESPHome API | No real client exchange has been established. | Encrypted device info, entities, and state subscriptions through an established client |

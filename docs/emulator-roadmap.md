@@ -8,22 +8,22 @@ The emulator shall operate as a **script-controlled virtual BlissLights Evolve l
 
 **2026-12-28 · [Own-device full dump](#own-device-full-dump) closed via the verified reconstruction alternative.** The private archive contains a full-size image of the recovered ESPHome installation. Direct full-range UART acquisition remains unverified. Emulator boot and physical restoration are separate tests.
 
-Established now: the pinned app-only build, local JSON configuration, fixed `scripts/emulator/emulator-tmp/` build and portable runtime tree, argument-free start/stop with config-only lifecycle limits, command-specific dependency preflight, optional external SHA-256 pin, strict loader checks, LibreTiny banner smoke, and verified cleanup. The default `emulator_env.EMU_MAX_INSNS` is `"0"` (upstream unlimited), while `wall_seconds: 300` remains the outer bound. A real app-image run with the portable image stayed alive through 5- and 15-second checks with `exit_code: null` and no finish markers, and was left running. After the config-driven refactor, a new real run also passed 0-, 5-, and 15-second checks with the configured command and environment, an unchanged source hash, and clean stop cleanup. The public lifecycle tests use synthetic inputs and fake emulators and cover local configuration, the portable runtime path, direct read-only source use, missing-command handling without side effects, sandbox tamper resistance, fail-closed state handling, concurrency, active-run setup refusal, rollback, and removal of only `emulator-tmp/runtime/`. The real-app runs were unpinned; the 15-second run is not identity or API acceptance.
+Established now: the pinned app-only build, local JSON configuration, fixed `scripts/emulator/emulator-tmp/` build and portable runtime tree, argument-free start/stop with config-only lifecycle limits, command-specific dependency preflight, optional external SHA-256 pin, strict loader checks, LibreTiny banner smoke, and verified cleanup. The default `emulator_env.EMU_MAX_INSNS` is `"0"` (upstream unlimited), while `wall_seconds: 300` remains the outer bound. A real app-image run with the portable image stayed alive through 5- and 15-second checks with `exit_code: null` and no finish markers, and was left running. After the config-driven refactor, a new real run also passed 0-, 5-, and 15-second checks with the configured command and environment, an unchanged source hash, and clean stop cleanup. The YAML-migrated local config passed the same checks. The public lifecycle tests use synthetic inputs and fake emulators and cover local configuration, the portable runtime path, direct read-only source use, missing-command handling without side effects, sandbox tamper resistance, fail-closed state handling, concurrency, active-run setup refusal, rollback, and removal of only `emulator-tmp/runtime/`. The real-app runs were unpinned; the 15-second run is not identity or API acceptance.
 
 Not established: real ESPHome `publish`/client `status`, device info/entities/states, command-driven fog/laser/motor measurements, button behavior, bootloader/OTA, an exact-byte UF2 pre-OTA gate, radio performance, long-duration stability, LAN publication, Android discovery, and physical hardware acceptance. The covered emulator criteria below remain open; non-virtualizable properties follow the separate scope rule below instead of becoming emulator failures.
 
 ## Lamp service interface
 
-Use the [setup guide](emulator-setup.md) to prepare the emulator, then set `app_image` in the ignored `config.json` to the valid private app container.
+Use the [setup guide](emulator-setup.md) to prepare the emulator, then set `app_image` in the ignored `config.yaml` to the valid private app container.
 
 ```bash
 scripts/emulator/setup.sh
-# Edit scripts/emulator/config.json and set app_image before start.sh.
+# Edit scripts/emulator/config.yaml and set app_image before start.sh.
 scripts/emulator/start.sh
 scripts/emulator/stop.sh
 ```
 
-The following lamp-service commands are planned. Their public command scripts shall be argument-free; network and client settings shall come from the ignored local `scripts/emulator/config.json`.
+The following lamp-service commands are planned. Their public command scripts shall be argument-free; network and client settings shall come from the ignored local `scripts/emulator/config.yaml`.
 
 ```bash
 scripts/emulator/start.sh
@@ -32,23 +32,20 @@ scripts/emulator/status.sh
 scripts/emulator/stop.sh
 ```
 
-The reference input shall resolve byte-for-byte to the application in the verified private Evolve UF2. The current start input is the complete encoded BK7231N app container, not a renamed UF2 or partial dump. A UF2 shall not be renamed to BIN, replaced by a rebuild, or completed with assumed flash contents. App image, emulator path, emulator arguments/environment, and lifecycle limits come from the mandatory `config.json`; no path exports or start/stop arguments are used. The argument list contains one `{app_image}` placeholder, and the supervisor executes the resolved command recorded from that config. A missing config or invalid `app_image` aborts before runtime creation. Start binds the configured image directly read-only and does not copy, rename, search for, or assume an image.
+The reference input shall resolve byte-for-byte to the application in the verified private Evolve UF2. The current start input is the complete encoded BK7231N app container, not a renamed UF2 or partial dump. A UF2 shall not be renamed to BIN, replaced by a rebuild, or completed with assumed flash contents. App image, emulator path, emulator arguments/environment, and lifecycle limits come from the mandatory `config.yaml`; no path exports or start/stop arguments are used. The argument list contains one `{app_image}` placeholder, and the supervisor executes the resolved command recorded from that config. A missing config or invalid `app_image` aborts before runtime creation. Start binds the configured image directly read-only and does not copy, rename, search for, or assume an image.
 
 Planned config additions, not implemented by the current scripts:
 
-```json
-{
-  "api_encryption_key": null,
-  "network": {
-    "mode": "host",
-    "host_address": "127.0.0.1",
-    "port": 6053,
-    "wifi_role": "auto",
-    "wifi_ssid": null,
-    "wifi_passphrase": null,
-    "mdns_enabled": false
-  }
-}
+```yaml
+api_encryption_key: null
+network:
+  mode: host
+  host_address: 127.0.0.1
+  port: 6053
+  wifi_role: auto
+  wifi_ssid: null
+  wifi_passphrase: null
+  mdns_enabled: false
 ```
 
 `port` applies to both the emulated API and its host publication, giving `6053:6053`. The emulated lamp contract takes precedence over host mapping and synthetic test fixtures. If TCP port `6053` is unavailable, preflight shall fail; an alternate host port requires explicit configuration and must be labeled as non-standard, never as a silent fallback.
@@ -63,9 +60,9 @@ Implementation order: first establish the required virtual Wi-Fi peer; then add 
 
 | Command | Required behavior | Acceptance evidence |
 | --- | --- | --- |
-| `start` | Require `config.json`; validate its exact app container and the mandatory internal format/CRC/RBL checks; apply an external SHA-256 pin only when configured; create `emulator-tmp/runtime/`; bind the source directly read-only without copying it; start a bounded emulator with the configured network mode; record PID/log and cleanup state. | Input checks, the start-time source hash, and limits are recorded in the ignored portable runtime, and the emulator starts within those limits. An unpinned diagnostic start is explicitly marked and does not prove approved input identity. |
+| `start` | Require `config.yaml`; validate its exact app container and the mandatory internal format/CRC/RBL checks; apply an external SHA-256 pin only when configured; create `emulator-tmp/runtime/`; bind the source directly read-only without copying it; start a bounded emulator with the configured network mode; record PID/log and cleanup state. | Input checks, the start-time source hash, and limits are recorded in the ignored portable runtime, and the emulator starts within those limits. An unpinned diagnostic start is explicitly marked and does not prove approved input identity. |
 | `publish` | Establish the required virtual Wi-Fi peer and publish emulated API TCP port `6053` through the configured path. The planned mapping is `6053:6053` on host and device; LAN mode additionally requires an explicitly approved host-address proxy. | A real client connects through the configured host address and port. TCP reachability alone is not API acceptance. |
-| `status` | Query a real `aioesphomeapi` client with the private API key from `config.json`; a PID or open socket alone is insufficient. | `connect()` and `device_info_and_list_entities()` return compatible device info and a non-empty entity list. |
+| `status` | Query a real `aioesphomeapi` client with the private API key from `config.yaml`; a PID or open socket alone is insufficient. | `connect()` and `device_info_and_list_entities()` return compatible device info and a non-empty entity list. |
 | `stop` | Terminate the recorded processes and remove forwarding, publication, and temporary runtime resources; clean up on errors/signals and be idempotent. | Processes, API port/forwarder, any mDNS advertisement, and `emulator-tmp/runtime/` are verifiably gone; build and source images remain. |
 
 ### Android client findings and network plan

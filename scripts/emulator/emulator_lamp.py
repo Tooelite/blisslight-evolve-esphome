@@ -25,8 +25,13 @@ CONTAINER_SIZE = 0x118F70
 SCRIPT_PATH = Path(__file__).resolve()
 SCRIPT_DIR = SCRIPT_PATH.parent
 REPO_ROOT = SCRIPT_DIR.parent.parent
-CONFIG_PATH = SCRIPT_DIR / "config.json"
-CONFIG_TEMPLATE_PATH = SCRIPT_DIR / "config.example.json"
+CONFIG_PATH = SCRIPT_DIR / "config.yaml"
+LEGACY_CONFIG_PATH = SCRIPT_DIR / "config.json"
+CONFIG_TEMPLATE_PATH = SCRIPT_DIR / "config.example.yaml"
+CONFIG_KEY_ORDER = (
+    "app_image", "emulator_path", "emulator_args", "emulator_env",
+    "expect_sha256", "wall_seconds", "ready_seconds",
+)
 PORTABLE_ROOT = SCRIPT_DIR / "emulator-tmp"
 DEFAULT_RUNTIME = PORTABLE_ROOT / "runtime"
 # Legacy keys are accepted for existing local configs and migrated by setup.
@@ -154,12 +159,12 @@ def prepare_runtime():
 
 def prepare_input(value):
     if not isinstance(value, str) or not value.strip():
-        raise LampError("app_image is missing or invalid in config.json")
+        raise LampError("app_image is missing or invalid in config.yaml")
     try:
         path = absolute_path(value, SCRIPT_DIR).resolve(strict=True)
         info = path.stat()
     except OSError as error:
-        raise LampError("app_image does not resolve to a readable file in config.json") from error
+        raise LampError("app_image does not resolve to a readable file in config.yaml") from error
     portable_root = absolute_path(PORTABLE_ROOT).resolve(strict=False)
     if inside(path, REPO_ROOT) and not inside(path, portable_root):
         raise LampError("repo-internal input must stay inside ignored emulator-tmp")
@@ -174,23 +179,36 @@ def prepare_input(value):
     return path
 
 
+def yaml_module():
+    try:
+        import yaml
+    except ImportError as error:
+        raise LampError("PyYAML is required; install python3-yaml or use a Python environment with PyYAML") from error
+    return yaml
+
+
 def read_emulator_config(required=False):
-    if not os.path.lexists(CONFIG_PATH):
+    yaml_exists = os.path.lexists(CONFIG_PATH)
+    legacy_exists = os.path.lexists(LEGACY_CONFIG_PATH)
+    if yaml_exists and legacy_exists:
+        raise LampError("both config.yaml and config.json exist; remove the obsolete file after verifying it")
+    if not yaml_exists and not legacy_exists:
         if required:
-            raise LampError("config.json is missing; run setup.sh and configure app_image")
+            raise LampError("config.yaml is missing; run setup.sh and configure app_image")
         return {}
-    info = CONFIG_PATH.lstat()
-    if (CONFIG_PATH.is_symlink() or not stat.S_ISREG(info.st_mode) or
+    path = CONFIG_PATH if yaml_exists else LEGACY_CONFIG_PATH
+    info = path.lstat()
+    if (path.is_symlink() or not stat.S_ISREG(info.st_mode) or
             info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077):
         raise LampError(
-            "config.json must be a private regular file owned by the user; "
-            "run chmod 600 scripts/emulator/config.json or rerun setup.sh"
+            "{} must be a private regular file owned by the user; "
+            "run chmod 600 scripts/emulator/{} or rerun setup.sh".format(path.name, path.name)
         )
-    return read_json(CONFIG_PATH)
+    return read_yaml(path) if yaml_exists else read_json(path)
 
 
 def write_emulator_config(config):
-    write_json(CONFIG_PATH, config)
+    write_yaml(CONFIG_PATH, config)
     CONFIG_PATH.chmod(0o600)
 
 
@@ -212,11 +230,16 @@ def prepare_emulator(value=None):
 
 def register_emulator(value, app_image=None):
     emulator = validate_emulator(value)
-    if os.path.lexists(CONFIG_PATH):
-        info = CONFIG_PATH.lstat()
-        if CONFIG_PATH.is_symlink() or not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
-            raise LampError("config.json must be a regular file owned by the user")
-        CONFIG_PATH.chmod(0o600)
+    yaml_exists = os.path.lexists(CONFIG_PATH)
+    legacy_exists = os.path.lexists(LEGACY_CONFIG_PATH)
+    if yaml_exists and legacy_exists:
+        raise LampError("both config.yaml and config.json exist; remove the obsolete file after verifying it")
+    for path in (CONFIG_PATH, LEGACY_CONFIG_PATH):
+        if os.path.lexists(path):
+            info = path.lstat()
+            if path.is_symlink() or not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
+                raise LampError("{} must be a regular file owned by the user".format(path.name))
+            path.chmod(0o600)
     config = read_emulator_config()
     try:
         emulator_setting = str(emulator.relative_to(SCRIPT_DIR))
@@ -239,6 +262,10 @@ def register_emulator(value, app_image=None):
     for key in ("expect_sha256", "wall_seconds", "ready_seconds"):
         config.setdefault(key, CONFIG_DEFAULTS[key])
     write_emulator_config(config)
+    if legacy_exists and not yaml_exists:
+        if read_yaml(CONFIG_PATH) != config:
+            raise LampError("YAML migration verification failed; legacy config preserved")
+        LEGACY_CONFIG_PATH.unlink()
     print("Emulator and local configuration are ready.")
 
 
@@ -250,9 +277,8 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
-def write_json(path, value):
+def write_bytes(path, data):
     temporary = path.with_name("." + path.name + ".tmp")
-    data = (json.dumps(value, indent=2, sort_keys=True) + "\n").encode("utf-8")
     descriptor = os.open(
         temporary,
         os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
@@ -267,6 +293,43 @@ def write_json(path, value):
     finally:
         if temporary.exists():
             temporary.unlink()
+
+
+def write_json(path, value):
+    data = (json.dumps(value, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    write_bytes(path, data)
+
+
+def dump_yaml(value):
+    yaml = yaml_module()
+    keys = [key for key in CONFIG_KEY_ORDER if key in value]
+    keys.extend(sorted(set(value) - set(keys)))
+    lines = []
+    for key in keys:
+        if key == "emulator_args":
+            lines.append("{}: {}".format(key, json.dumps(value[key], ensure_ascii=False)))
+        else:
+            lines.append(yaml.safe_dump(
+                {key: value[key]}, sort_keys=False, default_flow_style=False,
+                allow_unicode=True, width=1000,
+            ).rstrip())
+    return "\n".join(lines) + "\n"
+
+
+def write_yaml(path, value):
+    write_bytes(path, dump_yaml(value).encode("utf-8"))
+
+
+def read_yaml(path):
+    yaml = yaml_module()
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            value = yaml.safe_load(handle)
+    except (OSError, UnicodeError, yaml.YAMLError) as error:
+        raise LampError("invalid or unreadable YAML config") from error
+    if not isinstance(value, dict):
+        raise LampError("invalid YAML config")
+    return value
 
 
 def read_json(path):
@@ -656,7 +719,7 @@ def config_integer(config, key, minimum):
 
 
 def emulator_settings(config):
-    template = read_json(CONFIG_TEMPLATE_PATH)
+    template = read_yaml(CONFIG_TEMPLATE_PATH)
     has_args = "emulator_args" in config
     has_env = "emulator_env" in config
     if has_args != has_env:

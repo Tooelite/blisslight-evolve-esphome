@@ -1,3 +1,5 @@
+emulator/config.yaml
+emulator/.config.yaml.tmp
 emulator/config.json
 emulator/.config.json.tmp
 emulator/emulator-tmp/
