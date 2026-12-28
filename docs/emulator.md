@@ -1,6 +1,6 @@
 # Emulator-assisted firmware diagnosis
 
-[BekenEmulator](https://github.com/openshwprojects/BekenEmulator) executes BK7231N firmware without repeated hardware flashing. It helps isolate loader, startup and firmware behavior, but it does not replace validation on the physical projector.
+[BekenEmulator](https://github.com/openshwprojects/BekenEmulator) executes BK7231N firmware without repeated hardware flashing. This guide applies to the **BlissLights Evolve SKY-EVOLVE-B-RCWB** with a **Tuya CBU / BK7231N** module. It helps isolate loader, startup and firmware behavior, but it does not replace validation on the physical projector.
 
 [Setup and lifecycle](emulator-setup.md) · [Roadmap](emulator-roadmap.md) · [Upstream baseline](#public-upstream-baseline)
 
@@ -44,6 +44,8 @@ The table separates observed behavior from the proof still missing. A successful
 | Button | The physical cable/power/signal path is not modeled. | A test of the actual path. A GPIO14 simulation alone is insufficient. |
 | Bootloader/OTA/hardware | These areas are outside the app-only input. | Separate composite-image, exact-UF2 and physical-hardware validation. |
 
+One hardware observation is relevant only to boot-path testing: startup was observed with the nebula and motor disconnected and the USB-C cable button non-functional. Those peripherals were not required for that startup. This is not evidence of physical actuator or button operation.
+
 ### Instruction-cap measurements
 
 The earlier instruction-limited exits were normal upstream termination, not emulator crashes. The measurements also explain why `EMU_MAX_INSNS: "0"` is required for an open-ended diagnostic run while `wall_seconds` remains the outer bound.
@@ -64,7 +66,7 @@ Current `start.sh` uses `--unshare-net` and does not supply those legacy peer op
 
 ## Public upstream baseline
 
-Use this optional sequence only to compare the unmodified upstream project:
+The public upstream baseline is buildable and testable. Use this optional sequence only to compare the unmodified upstream project:
 
 ```sh
 git clone https://github.com/openshwprojects/BekenEmulator.git

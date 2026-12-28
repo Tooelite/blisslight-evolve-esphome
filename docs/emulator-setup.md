@@ -1,6 +1,6 @@
 # Set up the BK7231N emulator
 
-Build the pinned BekenEmulator with the project's BK7231N app-only patch, configure a private application image, and control the emulator through argument-free scripts. Run the commands from the repository root.
+This guide applies to the **BlissLights Evolve SKY-EVOLVE-B-RCWB** with a **Tuya CBU / BK7231N** module. Build the pinned BekenEmulator with the project's app-only patch, configure a private application image, and control the emulator through argument-free scripts. Run the commands from the repository root.
 
 [Prerequisites](#prerequisites) · [Installation](#install-the-emulator) · [Configuration](#configure-the-local-image) · [Start and stop](#start-and-stop-the-emulator) · [Tests](#run-the-tests)
 
@@ -10,6 +10,8 @@ Build the pinned BekenEmulator with the project's BK7231N app-only patch, config
 ## Prerequisites
 
 The current input is one complete encoded BK7231N app container of exactly `0x118F70` bytes. It is not a UF2, a partial dump or a complete 2 MiB flash backup. The image can contain credentials and must remain private.
+
+Setup does not include a command to convert a UF2 into this container. Provide an already verified encoded app container; do not rename a UF2 or pad a partial dump. A separately verified conversion is only a diagnostic input step, not exact UF2 execution or OTA approval. See the [pre-OTA gate](emulator-roadmap.md#pre-ota-emulator-gate) for that boundary.
 
 - **System.** Linux with a POSIX-compatible `/bin/sh` and Python 3. Only the Python standard library is used; PyYAML is not required.
 - **Setup tools.** `flock`, `make`, `g++` or `CXX`, `grep`, `mkdir`, `chmod` and `uname`. A new checkout also needs `git`, `mktemp`, `mv` and `rm`.
@@ -40,14 +42,16 @@ Setup uses a fixed, portable build directory and performs the following steps:
 1. **Create the portable root.** Create `scripts/emulator/emulator-tmp/` with mode `700` if it is absent.
 2. **Prepare the source.** For a new installation, clone commit `8b462686bb638d8a378c8f2f32b746cea8af7787` into a unique owned staging directory and apply `patches/bk7231n-app-only.patch`.
 3. **Build and inspect.** Build the `cli` and `tests` targets. Confirm that `bekensim --help` exposes `--app-only`.
-4. **Publish the build.** Move a successful new staging build to `scripts/emulator/emulator-tmp/BekenEmulator`. Rebuild an existing checkout without resetting, cleaning or recursively deleting its source.
+4. **Publish the build.** Move a successful new staging build to `scripts/emulator/emulator-tmp/BekenEmulator`. Rebuild an existing checkout without editing, resetting, cleaning or recursively deleting its source.
 5. **Register the local config.** Create or update `config.yaml` with mode `600`. Preserve `app_image` unless `--app-image` replaces it, and fill missing values from the public template.
 
 | Option | Purpose |
 | --- | --- |
 | `--app-image PATH` | Validate and record the exact image path without copying it. Later setup runs preserve the path when this option is omitted. |
-| `--jobs N` | Set build parallelism. The default is `2`; the `JOBS` environment variable can also provide the value. |
+| `--jobs N` | Set build parallelism to a positive integer. The default is `2`; the `JOBS` environment variable can also provide the value. |
 | `--force` | Pass `-B` to Make for a forced rebuild. |
+
+**Existing checkout validation.** An existing `emulator-tmp/BekenEmulator` path must be a real directory containing `src/beken/beken_app_only.cpp`. Symlinks, non-directories and trees without this loader are refused before rebuilding.
 
 **Existing runtimes and locking.** Setup, start and stop share an advisory `flock` lock on `emulator_run.py`, so these operations cannot overlap. Setup refuses every existing runtime, including a stale one. Run `scripts/emulator/stop.sh` before setup in that case.
 
@@ -56,6 +60,26 @@ Setup uses a fixed, portable build directory and performs the following steps:
 **First start.** A blank setup writes `app_image: null`. Start refuses this config until you set a valid image. Setup never copies, renames or searches for an image.
 
 The patch and its tests remain under GNU GPL v3. The repository's MIT license does not replace that license.
+
+## Local files and privacy
+
+```text
+scripts/emulator/
+├── config.example.yaml   # public template
+├── config.yaml           # local, ignored, mode 600
+├── setup.sh
+├── start.sh
+├── stop.sh
+├── emulator_run.py
+├── preflight.sh
+├── patches/
+├── tests/
+└── emulator-tmp/         # ignored, mode 700
+    ├── BekenEmulator/    # generated checkout and build
+    └── runtime/          # active disposable runtime, mode 700
+```
+
+`scripts/.gitignore` excludes local YAML and legacy JSON configs, their temporary files and the complete `emulator-tmp/` tree. Legacy JSON is ignored for privacy but is not read. Private paths, images, logs, generated binaries and runtime state are not intended for a commit.
 
 ## Configure the local image
 
@@ -92,7 +116,7 @@ ready_seconds: 15
 | `wall_seconds` | Sets the positive outer wall-clock limit. The default is `300`. |
 | `ready_seconds` | Sets the positive wait limit for loader validation. The default is `15`. |
 
-Relative paths for `app_image` and `emulator_path` resolve from `scripts/emulator/`.
+Relative paths for `app_image` and `emulator_path` resolve from `scripts/emulator/`. Placeholders are resolved in both `emulator_args` and `emulator_env`. Only `{app_image}`, `{scratch}` and `{runtime}` are available; unknown placeholders are rejected.
 
 The reader intentionally accepts only the documented structure: seven top-level keys, an inline JSON-style argument list and a two-space-indented `emulator_env` map. Plain, single-quoted and double-quoted scalars are supported. This is not a general YAML implementation.
 
@@ -100,7 +124,9 @@ Full-line comments are supported, but inline comments are not. Unknown keys, dup
 
 Start binds the configured image directly read-only. It does not copy, rename, search for or assume an image. A missing config or invalid `app_image` aborts before runtime creation.
 
-Provision private files with mode `600`. Start rejects group/other access, symlinks and files owned by another user. Setup repairs an existing regular config to mode `600` before updating it.
+Provision private files with mode `600`. The input preflight rejects symlinks in `config.yaml` and `app_image`, group/other access and files owned by another user. The image target must be a regular file; after path resolution, a target inside the repository must stay inside ignored `emulator-tmp/` and outside the runtime directory.
+
+The portable and runtime directories must be real directories owned by the user with mode `700`, not symlinks. Setup repairs an existing regular config to mode `600` before updating it.
 
 ## Start and stop the emulator
 
@@ -149,7 +175,7 @@ make -C scripts/emulator/emulator-tmp/BekenEmulator check
 
 The nine lifecycle tests use only the Python standard library, temporary script copies, fake emulators, real Bubblewrap sandboxes, GNU `timeout` and public synthetic inputs. Their coverage is grouped by purpose:
 
-- **Config and input:** strict YAML round-trips, invalid input, setup provisioning, active-run setup refusal and missing commands.
+- **Config and input:** strict YAML round-trips, invalid input including image symlinks, setup provisioning, active-run setup refusal and missing commands.
 - **Lifecycle:** direct start, idempotent stop, wall limits and concurrent start/stop.
 - **Cleanup:** startup failure cleanup and unknown runtime files.
 

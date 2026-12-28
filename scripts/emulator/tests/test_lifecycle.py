@@ -269,6 +269,15 @@ class LifecycleTest(unittest.TestCase):
         self.assertNotIn(self.input_hash, output)
         self.assertNotIn(str(self.input), output)
 
+        self.reset_config()
+        image_link = self.script_dir / "input-link.rbl"
+        image_link.symlink_to(self.input)
+        self.reset_config(app_image=str(image_link))
+        result = self.run_script(self.start_path)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("symlink", result.stderr)
+        self.assertFalse(self.runtime.exists())
+
     def test_wall_limit_stops_emulator(self):
         self.write_fake(STUBBORN_EMULATOR)
         started = self.start(wall_seconds=1)

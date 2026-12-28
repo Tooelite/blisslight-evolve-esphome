@@ -243,7 +243,10 @@ def prepare_input(value):
     if not isinstance(value, str) or not value.strip():
         raise RunError("app_image is missing or invalid in config.yaml")
     try:
-        path = absolute_path(value, SCRIPT_DIR).resolve(strict=True)
+        candidate = absolute_path(value, SCRIPT_DIR)
+        if candidate.is_symlink():
+            raise RunError("input must not be a symlink")
+        path = candidate.resolve(strict=True)
         info = path.stat()
     except OSError as error:
         raise RunError("app_image does not resolve to a readable file") from error
