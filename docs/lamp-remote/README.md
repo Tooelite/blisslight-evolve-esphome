@@ -49,7 +49,7 @@ Source: [Tooelite/blisslight-evolve-esphome-android](https://github.com/Tooelite
 ### Presentation (adopted)
 
 - Group entities by function, not as a raw list: output mapping NEBULA / LASER / MOTOR with expected object-ids (`rgb_light`, `star_laser`, `star_motor`; label = display name).
-- Cable button as its own prominent status (pressed/released) - directly usable for the USB-C button investigation in the [emulator roadmap](evolve/emulator-roadmap.md).
+- Cable button as its own prominent status (pressed/released, with timestamp of the last change) plus a button event log (timestamped press/release transitions) - directly usable for the USB-C button investigation in the [emulator roadmap](evolve/emulator-roadmap.md).
 - Command feedback in the UI (success/failure of a service call visible), not fire-and-forget.
 - Device identity (name, ESPHome version, MAC from `device_info`) to confirm the right lamp was reached.
 
@@ -71,7 +71,6 @@ The implementation lives in [`tools/lamp-remote/`](../../tools/lamp-remote/) in 
 
 - Multiple lamps (Evolve + later SK20) selectable via a config profile.
 - Group/label entities per model (Evolve: Star Light/Star Laser/Star Motor; SK20: SK20 Light/Laser/Motor).
-- Log button events live (helpful for the USB-C button investigation in the [emulator roadmap](evolve/emulator-roadmap.md)).
 - Optional: read-only mode (display only, no service calls).
 
 [Evolve overview](evolve/overview.md) · [Emulator](evolve/emulator.md) · [Emulator roadmap](evolve/emulator-roadmap.md)

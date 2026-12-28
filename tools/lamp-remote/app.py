@@ -95,6 +95,7 @@ def _store(e):
             "object_id": getattr(e, "object_id", ""),
             "name": e.name,
             "state": e.state,
+            "updated": time.strftime("%H:%M:%S"),
             "attrs": dict(e.raw_state.attributes),
         }
         _entities[e.key]["attrs"].pop("supported_color_modes", None)
@@ -161,6 +162,7 @@ INDEX_HTML = """<!doctype html>
  input[type=range]{width:180px}
  h2{font-size:1em;color:#9ecbff;margin:1em 0 .2em}
  #feedback{font-size:.85em;min-height:1.2em}
+ #btnlog{white-space:pre-line;font-size:.8em;max-height:10em;overflow-y:auto}
 </style>
 </head>
 <body>
@@ -168,10 +170,13 @@ INDEX_HTML = """<!doctype html>
 <div id="dev" class="muted"></div>
 <div id="feedback"></div>
 <div id="cards"></div>
+<h2>Button event log (USB-C diagnosis)</h2>
+<div id="btnlog" class="muted"></div>
 <script>
 const fmt = s => (s===undefined||s===null)?"-":s;
 const groupTitles = {button:'Cable button', nebula:'Nebula', laser:'Laser', motor:'Motor', light:'Lights', fan:'Fan', switch:'Switches', other:'Other'};
 const groupOrder = ['button','nebula','laser','motor','light','fan','switch','other'];
+const btnEvents = []; const prevBtn = {};
 async function refresh(){
   const r = await fetch('/api/state'); const d = await r.json();
   const c = d.conn;
@@ -199,7 +204,13 @@ async function refresh(){
       const on = e.state==='on' || e.state===true || e.state==='ON';
       let html = `<div class="row"><b>${e.name}</b><span>${fmt(e.state)} <span class="muted">(${e.object_id||e.type})</span></span></div>`;
       if(g==='button'){
-        html = `<div class="row"><b>${e.name}</b><span style="font-size:1.3em">${on?'⬤ pressed':'○ released'}</span></div>`;
+        if(prevBtn[id]!==undefined && prevBtn[id]!==e.state){
+          btnEvents.unshift(d.last_update+'  '+e.name+': '+(on?'pressed':'released'));
+          if(btnEvents.length>30) btnEvents.pop();
+        }
+        prevBtn[id]=e.state;
+        html = `<div class="row"><b>${e.name}</b><span style="font-size:1.3em">${on?'⬤ pressed':'○ released'}</span></div>
+          <div class="row muted"><span>last change: ${e.updated||'-'}</span></div>`;
       } else if(e.type==='light'){
         const bri = Math.round((e.attrs.brightness??255)/255*100);
         html += `<div class="row"><span class="muted">Brightness ${on?bri:0}%</span>
@@ -216,6 +227,7 @@ async function refresh(){
       card.innerHTML = html; host.appendChild(card);
     }
   }
+  document.getElementById('btnlog').textContent = btnEvents.join('\n');
 }
 async function cmd(entity_id, service, data={}){
   await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},
