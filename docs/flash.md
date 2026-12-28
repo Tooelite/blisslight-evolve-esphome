@@ -2,7 +2,7 @@
 
 For the **BlissLights Evolve SKY-EVOLVE-B-RCWB** with the **Tuya CBU / BK7231N** module. [Model compatibility](wiring.md#model-compatibility)
 
-[OTA update](#update-over-wi-fi-ota) · [Serial preparation](#before-connecting-the-projector) · [Wiring](#wiring) · [Serial flashing](#flash-sequence) · [CEN reset](#cen-reset-for-the-first-flash) · [First boot](#verify-after-first-boot) · [Troubleshooting](#if-a-step-fails)
+[OTA update](#update-over-wi-fi-ota) · [Serial preparation](#before-connecting-the-projector) · [Wiring](#wiring) · [UART backups](#uart-backup-procedures) · [Serial flashing](#flash-sequence) · [CEN reset](#cen-reset-for-the-first-flash) · [First boot](#verify-after-first-boot) · [Troubleshooting](#if-a-step-fails)
 
 ## Update over Wi-Fi (OTA)
 
@@ -97,6 +97,51 @@ sha256sum "$UF2"
 2. Disconnect all power. Confirm the laser is unplugged and remove any FT232 TXD–RXD loopback wire.
 3. Connect the projector and adapter using the wiring table. [Breadboard wiring table](wiring.md#example-wiring) · [PCB photographs and jumper wires](wiring.md#pcb-connections)
 
+## UART backup procedures
+
+Run the common setup once, then each command block separately in the same terminal. `PORT` must come from the serial-port checks above. The executable is written as `ltchiptool`; use the existing installation on `PATH` as described in the [build guide](build.md#install-ltchiptool-for-image-inspection-and-serial-flashing). Local variables keep private paths and adapter identifiers out of this public document.
+
+```bash
+umask 077
+BACKUP_DIR="$HOME/.local/state/blisslight-evolve-esphome/backups"
+mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
+```
+
+All backup files can contain Wi-Fi credentials, API keys, calibration data and device identifiers. Keep files, logs and hashes outside the repository and do not publish them. Documentation of a procedure is not evidence that a particular run succeeded; acceptance requires the stated command result, log and checks.
+
+### Back up the complete flash
+
+**Procedure 1 - read-only.** This reads all 2,097,152 bytes from address zero, including the bootloader, app, OTA/download area and configuration. ROM and eFuses are not part of this flash read.
+
+```bash
+file="$BACKUP_DIR/galaxy-evolve-full-$(date +%Y%m%d-%H%M%S).bin"
+ltchiptool flash read -c -B 115200 -b 115200 \
+  -d "$PORT" \
+  -t 60 -s 0x0 -l 0x200000 bk7231n "$file" &&
+  test "$(stat -c %s "$file")" -eq 2097152 &&
+  sha256sum "$file"
+```
+
+Require exit status 0, a read log covering the full range and exactly 2,097,152 bytes. The checksum is printed only after the read and size check succeed. A partial file is not a valid backup. `-B` sets the linking baud rate and `-b` sets the read baud rate; this procedure fixes both at 115200. When `Connecting` appears, use the CEN reset procedure below if needed.
+
+If the full read fails with a CRC error, do not use the output as a backup. For diagnosis only, two complete reads can be performed with `-C` instead of `-c`. Matching SHA-256 values show only that the reads agree; hash/CRC checking is disabled and does not prove that the data is correct. Keep diagnostic files, logs and hashes private.
+
+### Back up only the app partition
+
+**Procedure 2 - read-only.** This saves the raw app partition without the bootloader. It starts at `0x11000` and reads `0x119000` bytes, exactly 1,150,976 bytes, ending at `0x12A000` where the OTA/download area begins. It is intentionally a subset of procedure 1. A successful app-partition read does not establish full-flash coverage.
+
+```bash
+file="$BACKUP_DIR/galaxy-evolve-app-$(date +%Y%m%d-%H%M%S).bin"
+ltchiptool flash read -c \
+  -d "$PORT" \
+  -t 60 -s 0x11000 -l 0x119000 bk7231n "$file" &&
+  test "$(stat -c %s "$file")" -eq 1150976 &&
+  sha256sum "$file"
+```
+
+Require exit status 0 and exactly 1,150,976 bytes. The checksum is printed only after the read and size check succeed. This raw partition image is not a UF2 and not a complete flash backup; do not rename it or assume that it satisfies the emulator's separate input-format checks.
+
 ## Flash sequence
 
 ### CEN reset for the first flash
@@ -105,11 +150,15 @@ sha256sum "$UF2"
 
 ### Write and verify the transfer
 
+**Procedure 3 - writes to the lamp.** Use only the exact UF2 that passed the checks above. This command flashes an application UF2; it does not restore a complete raw BIN backup. An independent readback is a separate check and is not implied by this command.
+
 1. **Power on.** Connect the Waveshare to the computer over USB, then connect the PCB to its original power adapter. Keep the laser disconnected.
 2. **Start the write.** Confirm the checked port, image and wiring before you decide to flash.
 
    ```bash
-   ltchiptool flash write -c -d "$PORT" -t 60 "$UF2"
+   ltchiptool flash write -c \
+     -d "$PORT" \
+     -t 60 "$UF2"
    ```
 
 3. **Enter download mode.** When ltchiptool waits for the chip, briefly bridge **10B (GND)** to **12B (CEN)** and release the bridge immediately.
