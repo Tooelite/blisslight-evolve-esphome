@@ -52,7 +52,7 @@ Set `app_image` in the ignored `scripts/emulator/config.yaml` before start. The 
 
 The application needs a virtual Wi-Fi peer before its API can work. A legacy diagnostic reached association and DHCP under an explicit timer-v2 assumption and without a forced MAC write. The optional `network` section now attaches the peer at startup; reproduce that result through the current scripts.
 
-1. Identify the peer settings required by the actual image and the pinned emulator. Keep SSID, passphrase and API key private.
+1. Identify the peer settings required by the actual image and the pinned emulator: the virtual peer must offer the same SSID and WPA2 passphrase that are baked into the image, because the guest never uses the host's real WLAN. Keep SSID, passphrase and API key private.
 2. Network config validation and command-specific preflight are implemented in the runner.
 3. Wi-Fi peers and the port forward attach at emulator startup. Without a `network` section, keep the `--unshare-net` behavior.
 4. Reproduce association and DHCP through the current scripts. Treat this as network setup evidence, not proof of real radio, Wi-Fi CCMP or the ESPHome API.

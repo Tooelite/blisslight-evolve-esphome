@@ -144,6 +144,10 @@ Start succeeds only when the loader markers are present, the recorded processes 
 > [!WARNING]
 > `host` and `lan` modes share the host network namespace and each needs an explicitly approved path. `lan` publication, the proxy, firewall changes and any router access are separate approvals; see the [roadmap](emulator-roadmap.md). The Wi-Fi passphrase is passed on the emulator command line and is visible in the process list while the emulator runs; it is never written to logs or runtime files. The mDNS responder shares UDP `5353` with SO_REUSEADDR and answers multicast queries, like any other mDNS participant. `--net-out` remains out of scope.
 
+### Baked-in Wi-Fi credentials of the image
+
+The emulator models the BK7231N Wi-Fi MAC in software; the guest never uses the host's real WLAN. `--wifi-peer` runs a virtual access point with a user-mode IP stack (DHCP server included) inside the emulator, so the SSID and passphrase baked into the app image are consumed only in the WPA2 handshake against that virtual AP. Set `network.wifi_ssid` and `network.wifi_passphrase` to the same values baked into the image (from the private firmware YAML); they stay in the ignored, mode-`600` `config.yaml`. A mismatch fails association and appears as `[WIFI]` errors in `emulator.log`. The host network is used only for the publication sockets (`--net-forward` on loopback, the `lan` proxy on the LAN address); guest traffic cannot reach the real network because `--net-out` stays disabled.
+
 Use mode `600` for private files and mode `700` for `emulator-tmp/` and its runtime. Start uses the configured image directly read-only; it does not copy, rename, search for or assume an image. A missing config or invalid `app_image` aborts before runtime creation. Valid and invalid inputs are defined in the [diagnosis guide](emulator.md#choose-the-correct-input).
 
 ## Start and stop the emulator
