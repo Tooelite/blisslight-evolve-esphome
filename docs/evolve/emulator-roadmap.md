@@ -292,4 +292,6 @@ Target question: why is the cable button non-functional under ESPHome on this la
 | D - Emulation | Model the confirmed transition in the emulator once the real signal path is known (LOW-to-HIGH per the reference if a GPIO input is confirmed) | Emulator evidence that the YAML reacts to the real signal | Emulator only |
 | E - Hardware verification | Flash a minimal test build reading the identified pin and watch the state via the API; only after A-C agree | A working button on the lamp | Separate explicit authorization, backup and readback |
 
+**Emulator limit:** the emulator simulates only the CBU chip, never the USB-C power cable. It can validate firmware behavior for an already known signal (phase D), but it can never locate the button signal - only the real lamp with the original cable (phases A/B, and phase E for verification) can show where the button signal is actually measured.
+
 **Gate:** no YAML, pin or pull-up/pull-down change may be made from emulator results or forum findings alone. Phases A/B are prerequisites for any hardware conclusion; phase C can proceed in parallel from the image and docs.
