@@ -61,6 +61,9 @@ _device = {}
 _conn = {"status": "connecting", "detail": "", "next_retry_in": None, "since": None}
 _last_command = {"service": None, "entity_id": None, "ok": None, "error": None, "ts": None}
 
+from collections import deque
+_logs = deque(maxlen=200)   # device logs (only arrive if logger is enabled in the firmware YAML)
+
 # expected object_ids per function (Android app: LampEntities)
 EXPECTED = {
     "nebula": {"rgb_light", "rgbw_light"},
@@ -87,17 +90,43 @@ def _group_of(e):
     return "other"
 
 
+def _jsonable(v):
+    if v is None or isinstance(v, (str, int, float, bool)):
+        return v
+    if isinstance(v, (list, tuple)):
+        return [_jsonable(x) for x in v]
+    if isinstance(v, dict):
+        return {str(k): _jsonable(x) for k, x in v.items()}
+    return str(v)
+
+
 def _store(e):
+    # keep every field the API sends per entity (full raw dump, incl. all attributes)
     with _lock:
-        _entities[e.key] = {
-            "group": _group_of(e),
-            "type": e.type,
-            "object_id": getattr(e, "object_id", ""),
-            "name": e.name,
-            "state": e.state,
-            "updated": time.strftime("%H:%M:%S"),
-            "attrs": dict(e.raw_state.attributes),
-        }
+        d = {}
+        for k, v in vars(e).items():
+            if k.startswith("_"):
+                continue
+            if k == "raw_state":
+                d["state"] = v.state
+                d["attrs"] = _jsonable(dict(v.attributes))
+            else:
+                d[k] = _jsonable(v)
+        d["group"] = _group_of(e)
+        d["updated"] = time.strftime("%H:%M:%S")
+        _entities[e.key] = d
+
+
+def _on_log(msg):
+    with _lock:
+        entry = {"ts": time.strftime("%H:%M:%S")}
+        if hasattr(msg, "message"):
+            entry.update(level=str(getattr(msg, "level", "")),
+                         tag=str(getattr(msg, "tag", "")),
+                         message=str(msg.message))
+        else:
+            entry["message"] = str(msg)
+        _logs.append(entry)
 
 
 async def api_loop():
@@ -117,17 +146,17 @@ async def api_loop():
             lst = await client.list_entities()
             with _lock:
                 _device.clear()
-                _device.update({
-                    "name": info.name,
-                    "esphome_version": getattr(info, "esphome_version", None),
-                    "mac": getattr(info, "mac_address", None),
-                })
+                for k, v in vars(info).items():   # all device_info fields, not just name/version/MAC
+                    if not k.startswith("_"):
+                        _device[k] = _jsonable(v)
+                _device["mac"] = _device.get("mac_address")
                 _entities.clear()
                 for e in lst:
                     _store(e)
                 _conn.update(status="connected", detail="", next_retry_in=None, since=time.time())
             delay = BACKOFF_START_S  # reset after a stable connection
             client.subscribe_states(lambda st: _store(st))
+            client.subscribe_logs(_on_log)
             while True:  # keepalive: dead connections are detected at the next call
                 await asyncio.sleep(PING_S)
                 await asyncio.wait_for(client.device_info(), CONNECT_TIMEOUT_S)
@@ -173,6 +202,7 @@ INDEX_HTML = """<!doctype html>
 <h2>Button event log (USB-C diagnosis)</h2>
 <div id="btnlog" class="muted"></div>
 <details><summary>Raw state (full JSON: all entities, all attributes)</summary><pre id="raw"></pre></details>
+<details><summary>Device logs (only if logger is enabled in the firmware YAML)</summary><pre id="logs"></pre></details>
 <script>
 const fmt = s => (s===undefined||s===null)?"-":s;
 const groupTitles = {button:'Cable button', nebula:'Nebula', laser:'Laser', motor:'Motor', light:'Lights', fan:'Fan', switch:'Switches', other:'Other'};
@@ -233,6 +263,7 @@ async function refresh(){
   }
   document.getElementById('btnlog').textContent = btnEvents.join('\n');
   document.getElementById('raw').textContent = JSON.stringify(d, null, 1);
+  document.getElementById('logs').textContent = (d.logs||[]).map(l=>`${l.ts} [${l.level||''}] ${l.tag?l.tag+': ':''}${l.message}`).join('\n');
 }
 async function cmd(entity_id, service, data={}){
   await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -258,6 +289,7 @@ def api_state():
             "device": dict(_device),
             "entities": dict(_entities),
             "last_command": dict(_last_command),
+            "logs": list(_logs),
             "last_update": time.strftime("%H:%M:%S"),
         }
     return jsonify(snap)
