@@ -5,7 +5,7 @@
 # wifi.hidden selects a direct SSID join; it does not hide the router SSID.
 # Original hardware MAC and GPIO assignments are retained. ESPHome logging is off.
 # PUBLIC TEMPLATE: copy to the ignored .local.yaml and replace all five INSERT_* values.
-# Do not compile or flash this placeholder template. See docs/build.md.
+# Do not compile or flash this placeholder template. See docs/evolve/build.md.
 esphome:
   name: galaxy-evolve-lamp-01
   build_path: build/galaxy-lamp-v0.3-dev

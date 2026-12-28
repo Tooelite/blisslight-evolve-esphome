@@ -11,16 +11,16 @@ An independent ESPHome firmware project for local control of star projectors.
 
 [![Project license: MIT](images/badge-license-mit.svg)](LICENSE)
 [![Firmware: ESPHome](images/badge-firmware-esphome.svg)](https://esphome.io/)
-[![Platform: LibreTiny](images/badge-platform-libretiny.svg)](docs/build.md#reference-toolchain)
-[![Hardware: Tuya CBU / BK7231N](images/badge-hardware-bk7231n.svg)](docs/devices/evolve.md)
-[![Guide: OTA](images/badge-guide-ota.svg)](docs/ota.md)
+[![Platform: LibreTiny](images/badge-platform-libretiny.svg)](docs/evolve/build.md#reference-toolchain)
+[![Hardware: Tuya CBU / BK7231N](images/badge-hardware-bk7231n.svg)](docs/evolve/overview.md)
+[![Guide: OTA](images/badge-guide-ota.svg)](docs/evolve/ota.md)
 
 ## Projectors
 
 | Model | Hardware | What is available |
 | --- | --- | --- |
-| [BlissLights Sky Lite Evolve](docs/devices/evolve.md) | `SKY-EVOLVE-B-RCWB`, Tuya CBU / BK7231N | Firmware configuration, installation and recovery guides |
-| [Nigecue SK20](docs/devices/sk20.md) | `ST60_Control_Board_V2.4`, Tuya CB3S / BK7231N | Hardware identification |
+| [BlissLights Sky Lite Evolve](docs/evolve/overview.md) | `SKY-EVOLVE-B-RCWB`, Tuya CBU / BK7231N | Firmware configuration, installation and recovery guides |
+| [Nigecue SK20](docs/sk20/overview.md) | `ST60_Control_Board_V2.4`, Tuya CB3S / BK7231N | Hardware identification |
 
 <img src="images/star-projectors-banner.jpg" alt="BlissLights Sky Lite Evolve and Nigecue SK20 projecting a starfield" width="680">
 
@@ -28,15 +28,15 @@ An independent ESPHome firmware project for local control of star projectors.
 
 The steps below are for the **BlissLights Sky Lite Evolve**. The firmware lets you control the RGBW nebula, laser and rotation over your local network using Home Assistant.
 
-**Confirmed Evolve Wi-Fi fix:** Keep `wifi.hidden: true` in the supplied YAML. It selects the direct SSID connection path that worked on the tested projector; the router can keep broadcasting its SSID. [Fix and verification](docs/troubleshooting.md#confirmed-evolve-wi-fi-fix-wifihidden-true)
+**Confirmed Evolve Wi-Fi fix:** Keep `wifi.hidden: true` in the supplied YAML. It selects the direct SSID connection path that worked on the tested projector; the router can keep broadcasting its SSID. [Fix and verification](docs/evolve/troubleshooting.md#confirmed-evolve-wi-fi-fix-wifihidden-true)
 
 **Android app in development.** I’m building a companion app for anyone who wants to control the projector directly over their local network without setting up Home Assistant.
 
-1. <img src="images/esphome-logomark.svg" width="24" height="24" alt="ESPHome">&nbsp;&nbsp; **Build the firmware.** Follow the guide to prepare your private configuration and build the firmware. [Build guide](docs/build.md)
-2. <img src="images/ltchiptool-icon.png" width="24" height="24" alt="">&nbsp;&nbsp; **Install and verify with ltchiptool.** Read the flashing and safety instructions before opening the projector. [Flashing guide](docs/flash.md)
-3. <img src="images/home-assistant-logo.svg" width="24" height="24" alt="">&nbsp;&nbsp; **Connect to Home Assistant.** Add the projector through the ESPHome integration. Start here if ESPHome is already installed. [Connection guide](docs/connect.md)
+1. <img src="images/esphome-logomark.svg" width="24" height="24" alt="ESPHome">&nbsp;&nbsp; **Build the firmware.** Follow the guide to prepare your private configuration and build the firmware. [Build guide](docs/evolve/build.md)
+2. <img src="images/ltchiptool-icon.png" width="24" height="24" alt="">&nbsp;&nbsp; **Install and verify with ltchiptool.** Read the flashing and safety instructions before opening the projector. [Flashing guide](docs/evolve/flash.md)
+3. <img src="images/home-assistant-logo.svg" width="24" height="24" alt="">&nbsp;&nbsp; **Connect to Home Assistant.** Add the projector through the ESPHome integration. Start here if ESPHome is already installed. [Connection guide](docs/evolve/connect.md)
 
-Already running ESPHome? See how to build, upload and verify an update over Wi-Fi. [OTA update guide](docs/ota.md)
+Already running ESPHome? See how to build, upload and verify an update over Wi-Fi. [OTA update guide](docs/evolve/ota.md)
 
 ## Hardware
 
@@ -49,19 +49,19 @@ Already running ESPHome? See how to build, upload and verify an update over Wi-F
 | Status LED | GPIO15 | Local template edit; not hardware-validated |
 | UART1 RX / TX | GPIO10 / GPIO11 | Documented UART assignment |
 
-The template configures GPIO14 as `INPUT_PULLDOWN_16` with `inverted: false`. The physical signal path from the [USB-C cable button](docs/wiring.md#usb-c-power-cable-button-important) and the [GPIO15 LED assignment](docs/wiring.md#firmware-pin-assignments) still need hardware verification.
+The template configures GPIO14 as `INPUT_PULLDOWN_16` with `inverted: false`. The physical signal path from the [USB-C cable button](docs/evolve/wiring.md#usb-c-power-cable-button-important) and the [GPIO15 LED assignment](docs/evolve/wiring.md#firmware-pin-assignments) still need hardware verification.
 
 Use the original projector power supply. Keep the laser electrically disconnected while the device is open. An ESPHome UF2 is an application image, not a complete raw flash dump.
 
-[Back up your projector](docs/flash.md#uart-backup-procedures) · [Diagnose a read failure](docs/troubleshooting.md#flash-read-fails-at-address-zero) · [Restore the community firmware](docs/recovery.md)
+[Back up your projector](docs/evolve/flash.md#uart-backup-procedures) · [Diagnose a read failure](docs/evolve/troubleshooting.md#flash-read-fails-at-address-zero) · [Restore the community firmware](docs/evolve/recovery.md)
 
 ## Development
 
-- [Evolve bootloader checks](docs/bootloader-reconstruction.md) - verify a local image and understand the limits of a reconstructed backup.
-- [Emulator-assisted firmware diagnosis](docs/emulator.md) - verified scope and evidence limits.
-- [Reproducible emulator setup and lifecycle](docs/emulator-setup.md) - pinned build plus bounded, isolated start/stop scripts.
-- [Emulator roadmap](docs/emulator-roadmap.md) - next measurable proof steps and acceptance criteria.
-- [USB-C power-cable button](docs/wiring.md#usb-c-power-cable-button-important) - physical location, unverified GPIO14 mapping and implications for firmware and emulator tests.
+- [Evolve bootloader checks](docs/evolve/bootloader-reconstruction.md) - verify a local image and understand the limits of a reconstructed backup.
+- [Emulator-assisted firmware diagnosis](docs/evolve/emulator.md) - verified scope and evidence limits.
+- [Reproducible emulator setup and lifecycle](docs/evolve/emulator-setup.md) - pinned build plus bounded, isolated start/stop scripts.
+- [Emulator roadmap](docs/evolve/emulator-roadmap.md) - next measurable proof steps and acceptance criteria.
+- [USB-C power-cable button](docs/evolve/wiring.md#usb-c-power-cable-button-important) - physical location, unverified GPIO14 mapping and implications for firmware and emulator tests.
 
 ## License
 

@@ -16,4 +16,4 @@ Thanks to **[Dawk323](https://www.elektroda.com/rtvforum/topic3984240.html)** fo
 
 **Caution:** A complete raw restore overwrites the bootloader and all storage, including device-specific settings.
 
-See [the recovery procedure](../../docs/recovery.md).
+See [the recovery procedure](../../docs/evolve/recovery.md).

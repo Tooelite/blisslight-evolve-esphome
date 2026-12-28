@@ -13,7 +13,7 @@ emulator_require_commands() {
     done
     if [ -n "$missing" ]; then
         printf 'error: missing required command(s): %s\n' "$missing" >&2
-        printf 'See docs/emulator-setup.md#prerequisites for the required tools.\n' >&2
+        printf 'See docs/evolve/emulator-setup.md#prerequisites for the required tools.\n' >&2
         return 1
     fi
     return 0
