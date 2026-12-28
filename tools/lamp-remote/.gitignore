@@ -1,0 +1,5 @@
+config.local.yaml
+lamp-remote.pid
+lamp-remote.log
+.venv/
+__pycache__/

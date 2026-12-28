@@ -74,6 +74,10 @@ Quelle: [Tooelite/blisslight-evolve-esphome-android](https://github.com/Tooelite
 - mDNS-Discovery, Szenen, Timer, Demo-Modus, Identitaets-Flow mit "Geraet vergessen" - Lamp Remote hat einen festen Host + Key aus der Config.
 - FLAG_SECURE-Aequivalent (Android-Screenshot-Schutz) - im lokalen Browser nicht sinnvoll.
 
+## Code
+
+Die Umsetzung liegt in [`tools/lamp-remote/`](../../tools/lamp-remote/) im selben Repo: `app.py` (Flask + `aioesphomeapi`; Hintergrund-Thread pollt die ESPHome Native API mit Reconnect-Backoff und Keepalive), `start.sh`/`stop.sh`, `requirements.txt` und ein eigenes README mit Erstinstallation und Bedienung. Config ausschliesslich lokal in `config.local.yaml` (git-ignored), nichts hartcodiert; die App ist portabel und aus jedem Verzeichnis startbar.
+
 ## Abgrenzung
 
 - Kein Ersatz fuer die Android-App (Bliss Lite) und fuer Home Assistant; reines Entwickler-/Diagnose-Werkzeug.

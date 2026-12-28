@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""
+Lamp Remote - Hilfsapp fuer den Debian-Laptop (XFCE).
+
+Pollt die Lampe (ESPHome Native API, verschluesselt, TCP 6053) per API-Key und
+zeigt Entities nahezu in Echtzeit im Browser an (localhost). Dazu Fernbedienung:
+Licht/Laser/Motor/Switches schalten, Helligkeit und Motor-Speed stellen.
+
+Config: config.local.yaml neben dieser Datei (git-ignored, nie committen).
+Die App ist portabel: Config wird relativ zu dieser Datei aufgeloest.
+
+    lamp:
+      host: 192.168.x.x
+      port: 6053
+      api_key: "<32-Byte-Key base64 aus api.encryption.key>"
+    ui:
+      host: 127.0.0.1
+      port: 8080
+      poll_ms: 500
+
+Start: ./start.sh  (stop: ./stop.sh)  Browser: http://127.0.0.1:8080
+Startet nur bei korrekter Config, sonst Abbruch mit Fehlermeldung.
+
+Verhalten angelehnt an die Android-App (Bliss Lite): Reconnect mit Backoff
+1 s -> 16 s (Reset nach stabiler Verbindung), Keepalive alle 20 s,
+Connect-Timeout 5 s, Entities nach Funktion gruppiert, Command-Feedback.
+"""
+
+import asyncio
+import base64
+import threading
+import time
+from pathlib import Path
+
+import yaml
+from flask import Flask, jsonify, request, Response
+
+BASE_DIR = Path(__file__).resolve().parent
+CONFIG_PATH = BASE_DIR / "config.local.yaml"
+
+_cfg = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
+LAMP_HOST = str(_cfg["lamp"]["host"]).strip()
+LAMP_PORT = int(_cfg["lamp"].get("port", 6053))
+API_KEY = str(_cfg["lamp"]["api_key"]).strip()
+LISTEN_HOST = str(_cfg.get("ui", {}).get("host", "127.0.0.1"))
+LISTEN_PORT = int(_cfg.get("ui", {}).get("port", 8080))
+POLL_MS = int(_cfg.get("ui", {}).get("poll_ms", 500))
+
+if len(base64.b64decode(API_KEY)) != 32:
+    raise SystemExit("lamp.api_key muss base64-kodiert 32 Bytes sein (ESPHome api.encryption.key)")
+
+# Reconnect-Verhalten wie in der Android-App (LampViewModel.scheduleReconnect)
+BACKOFF_START_S = 1.0
+BACKOFF_MAX_S = 16.0
+PING_S = 20.0          # Keepalive-Intervall
+CONNECT_TIMEOUT_S = 5.0
+
+_lock = threading.Lock()
+_entities = {}   # entity_id -> {group, type, name, state, attrs}
+_device = {}
+_conn = {"status": "connecting", "detail": "", "next_retry_in": None, "since": None}
+_last_command = {"service": None, "entity_id": None, "ok": None, "error": None, "ts": None}
+
+# erwartete object_ids pro Funktion (Android-App: LampEntities)
+EXPECTED = {
+    "nebula": {"rgb_light", "rgbw_light"},
+    "laser": {"laser", "star_laser"},
+    "motor": {"motor", "star_motor"},
+}
+
+
+def _group_of(e):
+    oid = (e.object_id or "").lower()
+    name = (e.name or "").lower()
+    if e.type == "binary_sensor" and ("button" in oid or "button" in name):
+        return "button"
+    if e.type == "light":
+        if oid in EXPECTED["nebula"] or "nebula" in name or "light" in oid:
+            return "nebula"
+        if oid in EXPECTED["laser"] or "laser" in name:
+            return "laser"
+        return "light"
+    if e.type == "fan":
+        return "motor" if (oid in EXPECTED["motor"] or "motor" in name) else "fan"
+    if e.type == "switch":
+        return "switch"
+    return "other"
+
+
+def _store(e):
+    with _lock:
+        _entities[e.key] = {
+            "group": _group_of(e),
+            "type": e.type,
+            "object_id": getattr(e, "object_id", ""),
+            "name": e.name,
+            "state": e.state,
+            "attrs": dict(e.raw_state.attributes),
+        }
+        _entities[e.key]["attrs"].pop("supported_color_modes", None)
+
+
+async def api_loop():
+    import aioesphomeapi
+
+    delay = BACKOFF_START_S
+    while True:
+        with _lock:
+            _conn.update(status="connecting", detail=f"{LAMP_HOST}:{LAMP_PORT}",
+                         next_retry_in=None, since=None)
+        try:
+            client = aioesphomeapi.APIClient(
+                host=LAMP_HOST, port=LAMP_PORT, password=None, noise_psk=API_KEY
+            )
+            await asyncio.wait_for(client.connect(), CONNECT_TIMEOUT_S)
+            info = await client.device_info()
+            lst = await client.list_entities()
+            with _lock:
+                _device.clear()
+                _device.update({
+                    "name": info.name,
+                    "esphome_version": getattr(info, "esphome_version", None),
+                    "mac": getattr(info, "mac_address", None),
+                })
+                _entities.clear()
+                for e in lst:
+                    _store(e)
+                _conn.update(status="connected", detail="", next_retry_in=None, since=time.time())
+            delay = BACKOFF_START_S  # nach stabiler Verbindung Reset
+            client.subscribe_states(lambda st: _store(st))
+            while True:  # Keepalive: tote Verbindungen fallen beim naechsten Call auf
+                await asyncio.sleep(PING_S)
+                await asyncio.wait_for(client.device_info(), CONNECT_TIMEOUT_S)
+        except Exception as exc:
+            with _lock:
+                _conn.update(status="reconnecting", detail=f"{exc.__class__.__name__}: {exc}",
+                             next_retry_in=delay, since=None)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, BACKOFF_MAX_S)
+
+
+threading.Thread(target=lambda: asyncio.run(api_loop()), daemon=True).start()
+
+app = Flask(__name__)
+
+INDEX_HTML = """<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Lamp Remote</title>
+<style>
+ body{font-family:sans-serif;background:#111;color:#eee;margin:1em;max-width:760px}
+ h1{font-size:1.3em}
+ #conn{font-weight:bold}
+ .ok{color:#7bd88a}.bad{color:#ff7b72}.warn{color:#e3b341}
+ .card{background:#1d1d1d;border-radius:8px;padding:.8em 1em;margin:.6em 0}
+ .row{display:flex;justify-content:space-between;align-items:center;gap:1em}
+ .muted{color:#999;font-size:.85em}
+ button{background:#2b6cb0;color:#fff;border:0;border-radius:6px;padding:.4em .9em;cursor:pointer}
+ button.off{background:#555}
+ input[type=range]{width:180px}
+ h2{font-size:1em;color:#9ecbff;margin:1em 0 .2em}
+ #feedback{font-size:.85em;min-height:1.2em}
+</style>
+</head>
+<body>
+<h1>Lamp Remote <span id="conn"></span></h1>
+<div id="dev" class="muted"></div>
+<div id="feedback"></div>
+<div id="cards"></div>
+<script>
+const fmt = s => (s===undefined||s===null)?"-":s;
+const groupTitles = {button:'Kabel-Button', nebula:'Nebel', laser:'Laser', motor:'Motor', light:'Lichter', fan:'Lüfter', switch:'Switches', other:'Sonstiges'};
+const groupOrder = ['button','nebula','laser','motor','light','fan','switch','other'];
+async function refresh(){
+  const r = await fetch('/api/state'); const d = await r.json();
+  const c = d.conn;
+  const el = document.getElementById('conn');
+  if(c.status==='connected'){el.className='ok';el.textContent='● verbunden';}
+  else if(c.status==='connecting'){el.className='warn';el.textContent='● verbinde…';}
+  else {el.className='bad';el.textContent='○ reconnect in '+fmt(c.next_retry_in)+' s ('+fmt(c.detail)+')';}
+  document.getElementById('dev').textContent = d.device.name
+    ? `${d.device.name} · ESPHome ${d.device.esphome_version||'?'} · MAC ${d.device.mac||'?'} · letzte State-Aktualisierung ${d.last_update||'-'}`
+    : 'keine Verbindung';
+  const fb = document.getElementById('feedback');
+  if(d.last_command && d.last_command.service){
+    const lc = d.last_command;
+    fb.className = lc.ok ? 'ok' : 'bad';
+    fb.textContent = `${lc.ts} ${lc.service} → ${lc.entity_id}: ${lc.ok?'OK':('FEHLER: '+lc.error)}`;
+  }
+  const host = document.getElementById('cards'); host.innerHTML='';
+  const groups = {};
+  for(const [id,e] of Object.entries(d.entities)){ (groups[e.group]=groups[e.group]||[]).push([id,e]); }
+  for(const g of groupOrder){
+    if(!groups[g]) continue;
+    const h = document.createElement('h2'); h.textContent = groupTitles[g]||g; host.appendChild(h);
+    for(const [id,e] of groups[g].sort((a,b)=>a[1].name.localeCompare(b[1].name))){
+      const card = document.createElement('div'); card.className='card';
+      const on = e.state==='on' || e.state===true || e.state==='ON';
+      let html = `<div class="row"><b>${e.name}</b><span>${fmt(e.state)} <span class="muted">(${e.object_id||e.type})</span></span></div>`;
+      if(g==='button'){
+        html = `<div class="row"><b>${e.name}</b><span style="font-size:1.3em">${on?'⬤ gedrückt':'○ losgelassen'}</span></div>`;
+      } else if(e.type==='light'){
+        const bri = Math.round((e.attrs.brightness??255)/255*100);
+        html += `<div class="row"><span class="muted">Helligkeit ${on?bri:0}%</span>
+          <span><input type="range" min="1" max="100" value="${on?bri:100}" onchange="cmd('${id}','light.turn_on',{brightness:Math.round(this.value/100*255)})">
+          <button class="${on?'':'off'}" onclick="cmd('${id}','light.${on?'turn_off':'turn_on'}')">${on?'Aus':'An'}</button></span></div>`;
+      } else if(e.type==='fan'){
+        const sp = e.attrs.percentage ?? (on?50:0);
+        html += `<div class="row"><span class="muted">Speed ${fmt(sp)}%</span>
+          <span><input type="range" min="0" max="100" value="${sp}" onchange="cmd('${id}','fan.set_speed',{speed:this.value})">
+          <button class="${on?'':'off'}" onclick="cmd('${id}','fan.${on?'turn_off':'turn_on'}')">${on?'Aus':'An'}</button></span></div>`;
+      } else if(e.type==='switch'){
+        html += `<div class="row"><span></span><button class="${on?'':'off'}" onclick="cmd('${id}','switch.${on?'turn_off':'turn_on'}')">${on?'Aus':'An'}</button></div>`;
+      }
+      card.innerHTML = html; host.appendChild(card);
+    }
+  }
+}
+async function cmd(entity_id, service, data={}){
+  await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({entity_id, service, data:{entity_id, ...data}})});
+  refresh();
+}
+refresh(); setInterval(refresh, __POLL_MS__);
+</script>
+</body>
+</html>"""
+
+
+@app.route("/")
+def index():
+    return Response(INDEX_HTML.replace("__POLL_MS__", str(POLL_MS)), mimetype="text/html")
+
+
+@app.route("/api/state")
+def api_state():
+    with _lock:
+        snap = {
+            "conn": dict(_conn),
+            "device": dict(_device),
+            "entities": dict(_entities),
+            "last_command": dict(_last_command),
+            "last_update": time.strftime("%H:%M:%S"),
+        }
+    return jsonify(snap)
+
+
+@app.route("/api/command", methods=["POST"])
+def api_command():
+    body = request.get_json(force=True)
+    entity_id = body["entity_id"]
+    service = body["service"]
+    data = body.get("data", {})
+
+    async def run():
+        import aioesphomeapi
+        client = aioesphomeapi.APIClient(
+            host=LAMP_HOST, port=LAMP_PORT, password=None, noise_psk=API_KEY
+        )
+        await asyncio.wait_for(client.connect(), CONNECT_TIMEOUT_S)
+        try:
+            await client.execute_service(service, data)
+            return None
+        finally:
+            await client.disconnect()
+
+    def runner():
+        err = None
+        try:
+            asyncio.run(run())
+        except Exception as exc:
+            err = f"{exc.__class__.__name__}: {exc}"
+        with _lock:
+            _last_command.update(service=service, entity_id=entity_id, ok=err is None,
+                                 error=err, ts=time.strftime("%H:%M:%S"))
+
+    threading.Thread(target=runner, daemon=True).start()
+    return jsonify({"accepted": True})
+
+
+if __name__ == "__main__":
+    print(f"Lamp Remote: http://{LISTEN_HOST}:{LISTEN_PORT}  (Lampe: {LAMP_HOST}:{LAMP_PORT})")
+    app.run(host=LISTEN_HOST, port=LISTEN_PORT, debug=False)
