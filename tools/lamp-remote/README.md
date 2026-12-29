@@ -6,13 +6,8 @@ Concept and decisions: [docs/lamp-remote/README.md](../../docs/lamp-remote/READM
 
 ## Prerequisites (Debian/Ubuntu laptop)
 
-- `git`, a current `python3` (if the version is too old for the packages, pip says so clearly), `pip`:
-
-  ```bash
-  sudo apt install git python3 python3-venv python3-pip
-  ```
-
-- Network access for the **first setup only** (pip packages + the pinned vendor files). Afterwards the app runs fully offline.
+- `git` and network access for the **first setup only**. Afterwards the app runs fully offline.
+- `python3` is detected by `start.sh` automatically, and the Python packages from `requirements.txt` are installed by `start.sh` itself - no manual `pip install`. If system `python3`/`pip` are missing or too old, `start.sh` aborts with the exact `sudo apt install ...` command to run.
 - The lamp reachable from the laptop in the same WLAN. You need its **IP** (e.g. from the router or the ESPHome logs) and the **API key**: the value of `api.encryption.key` from the lamp's ESPHome YAML (32 bytes, base64-encoded).
 
 ## First-time setup
@@ -21,8 +16,8 @@ Concept and decisions: [docs/lamp-remote/README.md](../../docs/lamp-remote/READM
 git clone https://github.com/Tooelite/blisslight-evolve-esphome.git
 cd blisslight-evolve-esphome/tools/lamp-remote
 chmod +x start.sh stop.sh fetch-vendor.sh   # only needed if the exec bit was lost (e.g. zip download)
-cp config.example.yaml config.local.yaml    # then fill in the real values (see below)
-./start.sh
+cp config.example.yaml config.local.yaml    # then fill in lamp.host and lamp.api_key (see below)
+./start.sh                                 # detects python, installs packages, fetches vendor files, starts
 ```
 
 `start.sh` performs the whole setup itself, portably (no fixed paths, works from any working directory): it prefers an app-local `.venv/bin/python`, otherwise detects `python3`/`python` on the PATH and creates `.venv` with that interpreter (fallback if `python3-venv` is missing: `pip install --user`), installs `requirements.txt`, downloads the pinned frontend vendor files (Bulma CSS + Alpine.js) into `static/vendor/` via `fetch-vendor.sh` (sha256-verified against `vendor.lock`, network only needed when missing), and verifies that all packages are importable. It also checks that `config.local.yaml` exists before starting.
