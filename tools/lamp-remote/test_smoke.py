@@ -6,7 +6,8 @@ flask, yaml and aioesphomeapi are stubbed, so the test works with a plain
 python3: it loads app.py into a temp directory with a test config.local.yaml
 (JSON is valid YAML) and verifies config loading, entity grouping, the
 server-side event log, the index page, the command endpoint, the read-only
-mode and the reconnect backoff.
+mode, the reconnect backoff and the single-instance lock (a second app.py
+process must refuse to start).
 
 Run from tools/lamp-remote/:  python3 test_smoke.py
 """
@@ -14,7 +15,9 @@ Run from tools/lamp-remote/:  python3 test_smoke.py
 import base64
 import importlib.util
 import json
+import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -219,6 +222,57 @@ def test_backoff():
     print("test_backoff OK  (next_retry_in sequence:", seen[:3], "...)")
 
 
+def test_single_instance():
+    """Run app.py as a real subprocess twice: the second instance must refuse
+    to start (lock file held), and the app must write the pid file itself."""
+    tmp = Path(tempfile.mkdtemp())
+    shutil.copy(APP_SRC, tmp / "app.py")
+    key = base64.b64encode(b"\x01" * 32).decode()
+    cfg = {"lamp": {"host": "192.0.2.1", "port": 6053, "api_key": key},
+           "ui": {"host": "127.0.0.1", "port": 18080, "poll_ms": 500}}
+    (tmp / "config.local.yaml").write_text(json.dumps(cfg), encoding="utf-8")
+    stubs = tmp / "stubs"
+    stubs.mkdir()
+    (stubs / "yaml.py").write_text("import json\nsafe_load = json.loads\n", encoding="utf-8")
+    (stubs / "aioesphomeapi.py").write_text(
+        "class APIClient:\n"
+        "    def __init__(self, **kw): pass\n"
+        "    async def connect(self): raise ConnectionError('no lamp in test')\n",
+        encoding="utf-8")
+    (stubs / "flask.py").write_text(
+        "import time\n"
+        "class Flask:\n"
+        "    def __init__(self, name): pass\n"
+        "    def route(self, *a, **k):\n"
+        "        return lambda fn: fn\n"
+        "    def run(self, **kw): time.sleep(60)\n"
+        "def jsonify(o=None, **kw): return o if o is not None else kw\n"
+        "class _Req:\n"
+        "    @staticmethod\n"
+        "    def get_json(force=False): return {}\n"
+        "request = _Req()\n"
+        "class Response:\n"
+        "    def __init__(self, body, mimetype=None): self.body = body\n",
+        encoding="utf-8")
+    env = dict(os.environ, PYTHONPATH=str(stubs))
+    p1 = subprocess.Popen([sys.executable, "app.py"], cwd=tmp, env=env,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    try:
+        assert wait_for(lambda: (tmp / "lamp-remote.pid").exists()
+                        and (tmp / "lamp-remote.lock").exists()), "app did not write pid/lock files"
+        pid1 = int((tmp / "lamp-remote.pid").read_text().strip())
+        assert pid1 == p1.pid, (pid1, p1.pid)
+        p2 = subprocess.run([sys.executable, "app.py"], cwd=tmp, env=env,
+                            capture_output=True, text=True, timeout=15)
+        assert p2.returncode != 0, "second instance was not refused: %r" % p2
+        assert "already running" in (p2.stdout + p2.stderr), (p2.stdout, p2.stderr)
+        assert p1.poll() is None, "first instance died"
+    finally:
+        p1.terminate()
+        p1.wait(timeout=10)
+    print("test_single_instance OK  (second start refused with lock message, pid file written by the app)")
+
+
 def main():
     sys.modules["flask"] = fake_flask
     sys.modules["yaml"] = fake_yaml
@@ -226,7 +280,8 @@ def main():
     test_basic()
     test_read_only()
     test_backoff()
-    print("SMOKE TEST OK - all 3 tests passed")
+    test_single_instance()
+    print("SMOKE TEST OK - all 4 tests passed")
 
 
 if __name__ == "__main__":

@@ -27,7 +27,10 @@ connect timeout 5 s, entities grouped by function, command feedback.
 """
 
 import asyncio
+import atexit
 import base64
+import fcntl
+import os
 import threading
 import time
 from pathlib import Path
@@ -37,6 +40,8 @@ from flask import Flask, jsonify, request, Response
 
 BASE_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = BASE_DIR / "config.local.yaml"
+LOCK_PATH = BASE_DIR / "lamp-remote.lock"   # single-instance lock (see __main__)
+PID_PATH = BASE_DIR / "lamp-remote.pid"     # written by the app itself (see __main__)
 
 _cfg = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
 LAMP_HOST = str(_cfg["lamp"]["host"]).strip()
@@ -334,5 +339,14 @@ def api_command():
 
 
 if __name__ == "__main__":
-    print(f"Lamp Remote: http://{LISTEN_HOST}:{LISTEN_PORT}  (lamp: {LAMP_HOST}:{LAMP_PORT})")
+    # Single instance: hold an exclusive lock for the whole runtime and write
+    # the pid file ourselves (start.sh only launches us and checks both).
+    _lock_fh = open(LOCK_PATH, "w")
+    try:
+        fcntl.flock(_lock_fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit("Lamp Remote is already running (lamp-remote.lock is held by another process).")
+    PID_PATH.write_text(str(os.getpid()), encoding="utf-8")
+    atexit.register(lambda: PID_PATH.unlink(missing_ok=True))
+    print(f"Lamp Remote: http://{LISTEN_HOST}:{LISTEN_PORT}  (lamp: {LAMP_HOST}:{LAMP_PORT}, PID {os.getpid()})")
     app.run(host=LISTEN_HOST, port=LISTEN_PORT, debug=False)

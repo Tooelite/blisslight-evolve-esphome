@@ -12,7 +12,7 @@ cp config.example.yaml config.local.yaml   # then fill in the real values (see b
 ./start.sh
 ```
 
-`start.sh` performs the Python setup itself: it detects `python3` and `pip`, reuses an existing `.venv` next to the app or creates one (fallback if `python3-venv` is missing: `pip install --user`), installs `requirements.txt`, and verifies that all packages are importable. It also checks that `config.local.yaml` exists before starting.
+`start.sh` performs the Python setup itself, portably (no fixed paths, works from any working directory): it prefers an app-local `.venv/bin/python`, otherwise detects `python3`/`python` on the PATH and creates `.venv` with that interpreter (fallback if `python3-venv` is missing: `pip install --user`), installs `requirements.txt`, and verifies that all packages are importable. It also checks that `config.local.yaml` exists before starting.
 
 Create the config: copy `config.example.yaml` to `config.local.yaml` next to `app.py` (git-ignored, never lands in the repo) and fill in the real values:
 
@@ -31,9 +31,11 @@ ui:
 ## Start / Stop
 
 ```bash
-./start.sh   # python setup + preflight + start app.py in the background, PID in lamp-remote.pid
+./start.sh   # python setup + preflight + single-instance check, starts app.py in the background
 ./stop.sh    # stops via the PID file
 ```
+
+Single instance: `start.sh` guards the start with `flock` on `lamp-remote.lock` (against concurrent starts) and checks `lamp-remote.pid` (against sequential ones). The app itself also takes an exclusive lock on `lamp-remote.lock` at startup and writes `lamp-remote.pid`, so a second `app.py` refuses to start even if the pid file was deleted; the UI port bind is the final guard.
 
 Then open the browser at `http://127.0.0.1:8080` (port per `ui.port`). Log: `lamp-remote.log`.
 
