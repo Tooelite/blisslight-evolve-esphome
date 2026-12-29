@@ -38,20 +38,56 @@ from pathlib import Path
 import yaml
 from flask import Flask, jsonify, request, Response
 
+# ---------------------------------------------------------------------------
+# Config (what/where): config.local.yaml next to this file, git-ignored.
+# Resolved relative to this file, so the app runs from any working directory
+# (portable); nothing is hardcoded. Missing/invalid config aborts with a
+# clear message instead of a traceback.
+# ---------------------------------------------------------------------------
 BASE_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = BASE_DIR / "config.local.yaml"
-LOCK_PATH = BASE_DIR / "lamp-remote.lock"   # single-instance lock (see __main__)
-PID_PATH = BASE_DIR / "lamp-remote.pid"     # written by the app itself (see __main__)
+LOCK_PATH = BASE_DIR / "lamp-remote.lock"   # single-instance lock, see __main__
+PID_PATH = BASE_DIR / "lamp-remote.pid"     # written by the app itself, see __main__
 
-_cfg = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
-LAMP_HOST = str(_cfg["lamp"]["host"]).strip()
-LAMP_PORT = int(_cfg["lamp"].get("port", 6053))
-API_KEY = str(_cfg["lamp"]["api_key"]).strip()
-LISTEN_HOST = str(_cfg.get("ui", {}).get("host", "127.0.0.1"))
-LISTEN_PORT = int(_cfg.get("ui", {}).get("port", 8080))
-POLL_MS = int(_cfg.get("ui", {}).get("poll_ms", 500))
-READ_ONLY = bool(_cfg.get("ui", {}).get("read_only", False))
 
+def _load_config():
+    """Read and validate config.local.yaml; SystemExit with a clear message on any problem."""
+    try:
+        cfg = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise SystemExit(
+            f"config.local.yaml not found ({CONFIG_PATH}) - "
+            "copy config.example.yaml to config.local.yaml and fill in lamp.host and lamp.api_key"
+        )
+    try:
+        lamp = cfg["lamp"]
+        ui = cfg.get("ui", {})
+        return {
+            "host": str(lamp["host"]).strip(),
+            "port": int(lamp.get("port", 6053)),
+            "api_key": str(lamp["api_key"]).strip(),
+            "ui_host": str(ui.get("host", "127.0.0.1")),
+            "ui_port": int(ui.get("port", 8080)),
+            "poll_ms": int(ui.get("poll_ms", 500)),
+            "read_only": bool(ui.get("read_only", False)),
+        }
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(
+            f"invalid config.local.yaml: {exc!r} - expected keys: lamp.host, lamp.port, "
+            "lamp.api_key, ui.host, ui.port, ui.poll_ms, ui.read_only (see config.example.yaml)"
+        )
+
+
+_cfg = _load_config()
+LAMP_HOST = _cfg["host"]
+LAMP_PORT = _cfg["port"]
+API_KEY = _cfg["api_key"]
+LISTEN_HOST = _cfg["ui_host"]
+LISTEN_PORT = _cfg["ui_port"]
+POLL_MS = _cfg["poll_ms"]
+READ_ONLY = _cfg["read_only"]
+
+# The Native API key must be exactly 32 bytes, base64-encoded (ESPHome api.encryption.key).
 if len(base64.b64decode(API_KEY)) != 32:
     raise SystemExit("lamp.api_key must be base64-encoded 32 bytes (ESPHome api.encryption.key)")
 
@@ -61,15 +97,23 @@ BACKOFF_MAX_S = 16.0
 PING_S = 20.0          # keepalive interval
 CONNECT_TIMEOUT_S = 5.0
 
+# ---------------------------------------------------------------------------
+# Shared state (what): everything the UI needs. The API thread writes, the
+# Flask handlers read snapshots - both under one lock, so no torn reads.
+# ---------------------------------------------------------------------------
 _lock = threading.RLock()   # reentrant: api_loop holds the lock while calling _store()
-_entities = {}   # entity_id -> {group, type, name, state, attrs}
-_device = {}
+_entities = {}   # entity key -> full raw record {group, type, name, state, attrs, updated, ...}
+_device = {}     # all device_info fields (name, esphome_version, mac_address, ...)
 _conn = {"status": "connecting", "detail": "", "next_retry_in": None, "since": None}
 _last_command = {"service": None, "entity_id": None, "ok": None, "error": None, "ts": None}
 
 from collections import deque
+# Ring buffers (what): last 200 entries each, so the UI can show recent history
+# without growing memory. The event log is recorded server-side on every state
+# transition (when), so even a button press shorter than the UI poll interval
+# is captured (that is what the USB-C button diagnosis needs).
 _logs = deque(maxlen=200)   # device logs (only arrive if logger is enabled in the firmware YAML)
-_events = deque(maxlen=200)   # state transitions, recorded server-side so no press is lost between UI polls
+_events = deque(maxlen=200)   # state transitions with timestamps
 
 # expected object_ids per function (Android app: LampEntities)
 EXPECTED = {
@@ -108,7 +152,9 @@ def _jsonable(v):
 
 
 def _store(e):
-    # keep every field the API sends per entity (full raw dump, incl. all attributes)
+    """Store one entity update (what): keep every field the API sends, unfiltered
+    (full raw dump incl. all attributes). If the state changed, append an event
+    to the server-side log (see _events above)."""
     with _lock:
         prev_state = _entities.get(e.key, {}).get("state")
         d = {}
@@ -141,6 +187,11 @@ def _on_log(msg):
 
 
 async def api_loop():
+    """Background loop (how): connect to the lamp, read device_info and list all
+    entities, then subscribe to state changes and keep the connection alive with
+    a ping every PING_S. On any error (when): reconnect with exponential backoff
+    1 s -> 16 s, reset after a stable connection - same as the Android app
+    (LampViewModel.scheduleReconnect). Runs forever in a daemon thread."""
     import aioesphomeapi
 
     delay = BACKOFF_START_S
@@ -285,11 +336,14 @@ refresh(); setInterval(refresh, __POLL_MS__);
 
 @app.route("/")
 def index():
+    """Serve the single-page UI; poll interval and read-only flag are injected into the JS."""
     return Response(INDEX_HTML.replace("__POLL_MS__", str(POLL_MS)).replace("__READ_ONLY__", "true" if READ_ONLY else "false"), mimetype="text/html")
 
 
 @app.route("/api/state")
 def api_state():
+    """GET snapshot for the UI poll (what): connection status, device info, all
+    entities with attributes, last command result, event log, device logs."""
     with _lock:
         snap = {
             "conn": dict(_conn),
@@ -305,6 +359,10 @@ def api_state():
 
 @app.route("/api/command", methods=["POST"])
 def api_command():
+    """POST a service call (e.g. light.turn_on with brightness). Rejected with
+    403 in read-only mode. Opens a short-lived API connection per command, runs
+    it in a worker thread, and records the outcome in _last_command so the UI
+    can show success/failure (not fire-and-forget)."""
     if READ_ONLY:
         return jsonify({"error": "read-only mode (ui.read_only: true)"}), 403
     body = request.get_json(force=True)

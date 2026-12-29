@@ -46,14 +46,24 @@ if ! "$PYTHON" -m pip --version >/dev/null 2>&1; then
   exit 1
 fi
 
-# --- install packages (into .venv if present, otherwise --user) ---
+# --- install packages (what: everything from requirements.txt; where: into the
+# app-local .venv if present, otherwise into the user site-packages via --user).
+# If this fails (e.g. no network), abort right here with a clear message: the
+# preflight below would fail anyway, and the app must never start half-installed. ---
 if [ -x "$DIR/.venv/bin/python" ]; then
-  "$PYTHON" -m pip install --disable-pip-version-check -q -r requirements.txt
+  PIP_ARGS=()
 else
-  "$PYTHON" -m pip install --disable-pip-version-check -q --user -r requirements.txt
+  PIP_ARGS=(--user)
+fi
+if ! "$PYTHON" -m pip install --disable-pip-version-check -q "${PIP_ARGS[@]}" -r requirements.txt; then
+  echo "Error: 'pip install -r requirements.txt' failed (network reachable? packages satisfiable?) - see pip output above."
+  exit 1
 fi
 
-# --- preflight: all required packages importable ---
+# --- preflight (what: prove the app can actually start): all three packages
+# must be importable with the chosen interpreter. Catches a broken venv or a
+# partial install even if pip exited 0. If any package is missing, list them
+# and abort - nothing is started in that case. ---
 "$PYTHON" - <<'PYEOF'
 import importlib, sys
 missing = []

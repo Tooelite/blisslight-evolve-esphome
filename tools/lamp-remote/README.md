@@ -39,6 +39,8 @@ Single instance: `start.sh` guards the start with `flock` on `lamp-remote.lock` 
 
 Then open the browser at `http://127.0.0.1:8080` (port per `ui.port`). Log: `lamp-remote.log`.
 
+If `pip install -r requirements.txt` fails (e.g. no network), `start.sh` aborts with a clear error before anything is started. The preflight then verifies that all packages are importable with the chosen interpreter and lists the missing ones if not; the app never starts half-installed.
+
 The UI shows all entities grouped by function, each card with its full raw fields (all attributes as key/value, unfiltered), the complete device info, below the cards an event log of all state transitions (recorded server-side with timestamps, so even a press shorter than the poll interval is captured) for USB-C button diagnosis, a collapsible raw JSON dump of the complete state, and a device log stream (only if `logger` is enabled in the firmware YAML).
 
 The app starts only with a valid `config.local.yaml` and otherwise aborts with a clear error message (see `lamp-remote.log`). Nothing is hardcoded; the app is portable and starts from any working directory.
