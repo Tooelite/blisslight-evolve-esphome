@@ -12,7 +12,7 @@ cp config.example.yaml config.local.yaml   # then fill in the real values (see b
 ./start.sh
 ```
 
-`start.sh` performs the Python setup itself, portably (no fixed paths, works from any working directory): it prefers an app-local `.venv/bin/python`, otherwise detects `python3`/`python` on the PATH and creates `.venv` with that interpreter (fallback if `python3-venv` is missing: `pip install --user`), installs `requirements.txt`, and verifies that all packages are importable. It also checks that `config.local.yaml` exists before starting.
+`start.sh` performs the setup itself, portably (no fixed paths, works from any working directory): it prefers an app-local `.venv/bin/python`, otherwise detects `python3`/`python` on the PATH and creates `.venv` with that interpreter (fallback if `python3-venv` is missing: `pip install --user`), installs `requirements.txt`, downloads the pinned frontend vendor files (Bulma CSS + Alpine.js) into `static/vendor/` via `fetch-vendor.sh` (sha256-verified against `vendor.lock`, network only needed when missing), and verifies that all packages are importable. It also checks that `config.local.yaml` exists before starting. After setup the app runs fully offline.
 
 Create the config: copy `config.example.yaml` to `config.local.yaml` next to `app.py` (git-ignored, never lands in the repo) and fill in the real values:
 
@@ -31,7 +31,7 @@ ui:
 ## Start / Stop
 
 ```bash
-./start.sh   # python setup + preflight + single-instance check, starts app.py in the background
+./start.sh   # python setup + vendor fetch + preflight + single-instance check, starts app.py in the background
 ./stop.sh    # stops via the PID file
 ```
 
@@ -41,7 +41,11 @@ Then open the browser at `http://127.0.0.1:8080` (port per `ui.port`). Log: `lam
 
 If `pip install -r requirements.txt` fails (e.g. no network), `start.sh` aborts with a clear error before anything is started. The preflight then verifies that all packages are importable with the chosen interpreter and lists the missing ones if not; the app never starts half-installed.
 
-The UI shows all entities grouped by function, each card with its full raw fields (all attributes as key/value, unfiltered), the complete device info, below the cards an event log of all state transitions (recorded server-side with timestamps, so even a press shorter than the poll interval is captured) for USB-C button diagnosis, a collapsible raw JSON dump of the complete state, and a device log stream (only if `logger` is enabled in the firmware YAML).
+## UI
+
+Bulma 1.0.4 (dark theme) + Alpine.js 3, both vendored offline into `static/vendor/` (pinned + sha256 in `vendor.lock`, fetched by `fetch-vendor.sh`). Markup in `templates/index.html`, reactive state and service calls in `static/app.js` - one state object the markup binds to, mirroring the Android app (LampViewModel/LampUiState). `app.py` itself contains no HTML anymore.
+
+The UI shows all entities grouped by function (button first), each card with its full raw fields (all attributes as key/value, unfiltered), the complete device info, an event log of all state transitions (recorded server-side with timestamps, so even a press shorter than the poll interval is captured) for USB-C button diagnosis, a collapsible raw JSON dump of the complete state, and a device log stream (only if `logger` is enabled in the firmware YAML).
 
 The app starts only with a valid `config.local.yaml` and otherwise aborts with a clear error message (see `lamp-remote.log`). Nothing is hardcoded; the app is portable and starts from any working directory.
 

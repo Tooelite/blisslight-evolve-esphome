@@ -18,6 +18,9 @@ The app is portable: the config is resolved relative to this file.
       port: 8080
       poll_ms: 500
 
+UI: templates/index.html + static/app.js (Bulma CSS + Alpine.js, vendored into
+static/vendor/ by fetch-vendor.sh - the app runs fully offline).
+
 Start: ./start.sh  (stop: ./stop.sh)  Browser: http://127.0.0.1:8080
 Starts only with a valid config, otherwise aborts with an error message.
 
@@ -36,7 +39,7 @@ import time
 from pathlib import Path
 
 import yaml
-from flask import Flask, jsonify, request, Response
+from flask import Flask, jsonify, request, render_template
 
 # ---------------------------------------------------------------------------
 # Config (what/where): config.local.yaml next to this file, git-ignored.
@@ -234,110 +237,13 @@ threading.Thread(target=lambda: asyncio.run(api_loop()), daemon=True).start()
 
 app = Flask(__name__)
 
-INDEX_HTML = """<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>Lamp Remote</title>
-<style>
- body{font-family:sans-serif;background:#111;color:#eee;margin:1em;max-width:760px}
- h1{font-size:1.3em}
- #conn{font-weight:bold}
- .ok{color:#7bd88a}.bad{color:#ff7b72}.warn{color:#e3b341}
- .card{background:#1d1d1d;border-radius:8px;padding:.8em 1em;margin:.6em 0}
- .row{display:flex;justify-content:space-between;align-items:center;gap:1em}
- .muted{color:#999;font-size:.85em}
- button{background:#2b6cb0;color:#fff;border:0;border-radius:6px;padding:.4em .9em;cursor:pointer}
- button.off{background:#555}
- input[type=range]{width:180px}
- h2{font-size:1em;color:#9ecbff;margin:1em 0 .2em}
- #feedback{font-size:.85em;min-height:1.2em}
- #btnlog{white-space:pre-line;font-size:.8em;max-height:10em;overflow-y:auto}
- pre{font-size:.75em;max-height:16em;overflow:auto;background:#1a1a1a;padding:.5em;border-radius:6px}
-</style>
-</head>
-<body>
-<h1>Lamp Remote <span id="conn"></span></h1>
-<div id="dev" class="muted"></div>
-<div id="feedback"></div>
-<div id="cards"></div>
-<h2>Event log (state transitions, USB-C diagnosis)</h2>
-<div id="btnlog" class="muted"></div>
-<details><summary>Raw state (full JSON: all entities, all attributes)</summary><pre id="raw"></pre></details>
-<details><summary>Device logs (only if logger is enabled in the firmware YAML)</summary><pre id="logs"></pre></details>
-<script>
-const fmt = s => (s===undefined||s===null)?"-":s;
-const READ_ONLY = __READ_ONLY__;
-const groupTitles = {button:'Cable button', nebula:'Nebula', laser:'Laser', motor:'Motor', light:'Lights', fan:'Fan', switch:'Switches', other:'Other'};
-const groupOrder = ['button','nebula','laser','motor','light','fan','switch','other'];
-async function refresh(){
-  const r = await fetch('/api/state'); const d = await r.json();
-  const c = d.conn;
-  const el = document.getElementById('conn');
-  if(c.status==='connected'){el.className='ok';el.textContent='● connected';}
-  else if(c.status==='connecting'){el.className='warn';el.textContent='● connecting…';}
-  else {el.className='bad';el.textContent='○ reconnect in '+fmt(c.next_retry_in)+' s ('+fmt(c.detail)+')';}
-  document.getElementById('dev').textContent = d.device.name
-    ? `${d.device.name} · ESPHome ${d.device.esphome_version||'?'} · MAC ${d.device.mac||'?'} · last state update ${d.last_update||'-'}`
-    : 'no connection';
-  const fb = document.getElementById('feedback');
-  if(d.last_command && d.last_command.service){
-    const lc = d.last_command;
-    fb.className = lc.ok ? 'ok' : 'bad';
-    fb.textContent = `${lc.ts} ${lc.service} → ${lc.entity_id}: ${lc.ok?'OK':('ERROR: '+lc.error)}`;
-  }
-  const host = document.getElementById('cards'); host.innerHTML='';
-  const groups = {};
-  for(const [id,e] of Object.entries(d.entities)){ (groups[e.group]=groups[e.group]||[]).push([id,e]); }
-  for(const g of groupOrder){
-    if(!groups[g]) continue;
-    const h = document.createElement('h2'); h.textContent = groupTitles[g]||g; host.appendChild(h);
-    for(const [id,e] of groups[g].sort((a,b)=>a[1].name.localeCompare(b[1].name))){
-      const card = document.createElement('div'); card.className='card';
-      const on = e.state==='on' || e.state===true || e.state==='ON';
-      let html = `<div class="row"><b>${e.name}</b><span>${fmt(e.state)} <span class="muted">(${e.object_id||e.type})</span></span></div>`;
-      if(g==='button'){
-        html = `<div class="row"><b>${e.name}</b><span style="font-size:1.3em">${on?'⬤ pressed':'○ released'}</span></div>
-          <div class="row muted"><span>last change: ${e.updated||'-'}</span></div>`;
-      } else if(e.type==='light'){
-        const bri = Math.round((e.attrs.brightness??255)/255*100);
-        if(!READ_ONLY) html += `<div class="row"><span class="muted">Brightness ${on?bri:0}%</span>
-          <span><input type="range" min="1" max="100" value="${on?bri:100}" onchange="cmd('${id}','light.turn_on',{brightness:Math.round(this.value/100*255)})">
-          <button class="${on?'':'off'}" onclick="cmd('${id}','light.${on?'turn_off':'turn_on'}')">${on?'Off':'On'}</button></span></div>`;
-      } else if(e.type==='fan'){
-        const sp = e.attrs.percentage ?? (on?50:0);
-        if(!READ_ONLY) html += `<div class="row"><span class="muted">Speed ${fmt(sp)}%</span>
-          <span><input type="range" min="0" max="100" value="${sp}" onchange="cmd('${id}','fan.set_speed',{speed:this.value})">
-          <button class="${on?'':'off'}" onclick="cmd('${id}','fan.${on?'turn_off':'turn_on'}')">${on?'Off':'On'}</button></span></div>`;
-      } else if(e.type==='switch'){
-        if(!READ_ONLY) html += `<div class="row"><span></span><button class="${on?'':'off'}" onclick="cmd('${id}','switch.${on?'turn_off':'turn_on'}')">${on?'Off':'On'}</button></div>`;
-      }
-      for(const [k,v] of Object.entries(e.attrs||{}).sort((a,b)=>a[0].localeCompare(b[0]))){
-        html += `<div class="row muted"><span>${k}</span><span>${typeof v==='object'?JSON.stringify(v):String(v)}</span></div>`;
-      }
-      card.innerHTML = html; host.appendChild(card);
-    }
-  }
-  document.getElementById('btnlog').textContent = (d.events||[]).slice().reverse()
-    .map(ev=>`${ev.ts}  ${ev.name||ev.entity_id}: ${ev.from} -> ${ev.to}`).join('\n');
-  document.getElementById('raw').textContent = JSON.stringify(d, null, 1);
-  document.getElementById('logs').textContent = (d.logs||[]).map(l=>`${l.ts} [${l.level||''}] ${l.tag?l.tag+': ':''}${l.message}`).join('\n');
-}
-async function cmd(entity_id, service, data={}){
-  await fetch('/api/command',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({entity_id, service, data:{entity_id, ...data}})});
-  refresh();
-}
-refresh(); setInterval(refresh, __POLL_MS__);
-</script>
-</body>
-</html>"""
-
 
 @app.route("/")
 def index():
-    """Serve the single-page UI; poll interval and read-only flag are injected into the JS."""
-    return Response(INDEX_HTML.replace("__POLL_MS__", str(POLL_MS)).replace("__READ_ONLY__", "true" if READ_ONLY else "false"), mimetype="text/html")
+    """Serve the single-page UI (templates/index.html, Bulma + Alpine.js,
+    assets in static/). Poll interval and read-only flag are injected as
+    data-* attributes on <body>."""
+    return render_template("index.html", poll_ms=POLL_MS, read_only="true" if READ_ONLY else "false")
 
 
 @app.route("/api/state")

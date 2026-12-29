@@ -1,0 +1,130 @@
+<!doctype html>
+<!-- Lamp Remote UI: Bulma 1.0.4 (dark via data-theme="dark") + Alpine.js.
+     Structure mirrors the Android app: one reactive state object (app.js,
+     like LampViewModel/LampUiState) that this markup binds to declaratively.
+     poll_ms / read_only are injected by Flask from config.local.yaml. -->
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lamp Remote</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/bulma.min.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+<!-- Alpine is deferred: static/app.js at the end of <body> defines lampRemote() first -->
+<script defer src="{{ url_for('static', filename='vendor/alpine.cdn.min.js') }}"></script>
+</head>
+<body data-poll-ms="{{ poll_ms }}" data-read-only="{{ read_only }}">
+<main class="container py-4" x-data="lampRemote()">
+
+  <div class="level">
+    <div class="level-left"><h1 class="title is-3 mb-0">Lamp Remote</h1></div>
+    <div class="level-right"><span class="tag is-medium" :class="connTagClass" x-text="connText"></span></div>
+  </div>
+  <p class="subtitle is-6 mt-1" x-text="deviceText"></p>
+  <p class="is-size-7 min-feedback" :class="feedbackClass" x-text="feedbackText"></p>
+
+  <!-- entity cards, grouped by function (same grouping as the Android app) -->
+  <template x-for="g in groups" :key="g.key">
+    <section class="mt-4">
+      <h2 class="title is-5" x-text="g.title"></h2>
+      <div class="columns is-multiline is-variable is-4">
+        <div class="column is-full-tablet is-half-desktop" x-for="e in g.entities" :key="e.key">
+          <div class="card">
+            <div class="card-content">
+              <div class="level">
+                <div class="level-left"><b x-text="e.name"></b></div>
+                <div class="level-right">
+                  <span class="tag" :class="stateTagClass(e)" x-text="stateText(e)"></span>
+                </div>
+              </div>
+
+              <!-- cable button: prominent pressed/released status -->
+              <template x-if="g.key === 'button'">
+                <p class="is-size-4 has-text-centered my-2"
+                   x-text="isOn(e) ? '⬤ pressed' : '○ released'"></p>
+              </template>
+
+              <!-- light: brightness slider + on/off -->
+              <template x-if="e.type === 'light' && !readOnly">
+                <div class="level mb-1">
+                  <div class="level-left">
+                    <span class="is-size-7" x-text="'Brightness ' + (isOn(e) ? brightness(e) : 0) + '%'"></span>
+                  </div>
+                  <div class="level-right">
+                    <input type="range" class="slider is-primary mr-2" min="1" max="100"
+                           :value="isOn(e) ? brightness(e) : 100"
+                           @change="cmd(e, 'light.turn_on', {brightness: Math.round($event.target.value / 100 * 255)})">
+                    <button class="button is-small" :class="isOn(e) ? 'is-light' : 'is-primary'"
+                            @click="cmd(e, isOn(e) ? 'light.turn_off' : 'light.turn_on')"
+                            x-text="isOn(e) ? 'Off' : 'On'"></button>
+                  </div>
+                </div>
+              </template>
+
+              <!-- fan/motor: speed slider + on/off -->
+              <template x-if="e.type === 'fan' && !readOnly">
+                <div class="level mb-1">
+                  <div class="level-left">
+                    <span class="is-size-7" x-text="'Speed ' + speed(e) + '%'"></span>
+                  </div>
+                  <div class="level-right">
+                    <input type="range" class="slider is-primary mr-2" min="0" max="100"
+                           :value="speed(e)"
+                           @change="cmd(e, 'fan.set_speed', {speed: Number($event.target.value)})">
+                    <button class="button is-small" :class="isOn(e) ? 'is-light' : 'is-primary'"
+                            @click="cmd(e, isOn(e) ? 'fan.turn_off' : 'fan.turn_on')"
+                            x-text="isOn(e) ? 'Off' : 'On'"></button>
+                  </div>
+                </div>
+              </template>
+
+              <!-- switch: on/off -->
+              <template x-if="e.type === 'switch' && !readOnly">
+                <div class="level mb-1">
+                  <div class="level-left"></div>
+                  <div class="level-right">
+                    <button class="button is-small" :class="isOn(e) ? 'is-light' : 'is-primary'"
+                            @click="cmd(e, isOn(e) ? 'switch.turn_off' : 'switch.turn_on')"
+                            x-text="isOn(e) ? 'Off' : 'On'"></button>
+                  </div>
+                </div>
+              </template>
+
+              <p class="is-size-7 has-text-grey" x-text="(e.object_id || e.type || '') + ' · last update ' + (e.updated || '-')"></p>
+
+              <!-- all attributes, unfiltered (full raw data per entity) -->
+              <table class="table is-narrow is-fullwidth is-size-7 mb-0">
+                <tr x-for="pair in sortedAttrs(e)" :key="pair[0]">
+                  <td class="has-text-grey attr-key" x-text="pair[0]"></td>
+                  <td x-text="fmtVal(pair[1])"></td>
+                </tr>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </template>
+
+  <!-- server-side event log: every state transition with timestamp, so even a
+       press shorter than the poll interval is captured (USB-C diagnosis) -->
+  <section class="mt-5">
+    <h2 class="title is-5">Event log (state transitions, USB-C diagnosis)</h2>
+    <pre class="lamp-pre" x-text="eventsText"></pre>
+  </section>
+
+  <section class="mt-4">
+    <details>
+      <summary>Raw state (full JSON: all entities, all attributes)</summary>
+      <pre class="lamp-pre" x-text="rawText"></pre>
+    </details>
+    <details class="mt-2">
+      <summary>Device logs (only if logger is enabled in the firmware YAML)</summary>
+      <pre class="lamp-pre" x-text="logsText"></pre>
+    </details>
+  </section>
+
+</main>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

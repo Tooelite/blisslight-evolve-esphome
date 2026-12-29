@@ -4,3 +4,6 @@ lamp-remote.log
 lamp-remote.lock
 .venv/
 __pycache__/
+# vendored frontend libraries (downloaded + hash-verified by fetch-vendor.sh)
+static/vendor/*.min.css
+static/vendor/*.min.js

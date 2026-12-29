@@ -6,8 +6,9 @@ flask, yaml and aioesphomeapi are stubbed, so the test works with a plain
 python3: it loads app.py into a temp directory with a test config.local.yaml
 (JSON is valid YAML) and verifies config loading, entity grouping, the
 server-side event log, the index page, the command endpoint, the read-only
-mode, the reconnect backoff and the single-instance lock (a second app.py
-process must refuse to start).
+mode, the reconnect backoff, the single-instance lock (a second app.py
+process must refuse to start) and the UI split (templates/index.html rendered
+with the config injected, controls in static/app.js).
 
 Run from tools/lamp-remote/:  python3 test_smoke.py
 """
@@ -59,11 +60,36 @@ class _FakeFlask:
         pass
 
 
+def _fake_url_for(endpoint, filename=None):
+    return "/" + endpoint + "/" + (filename or "")
+
+
+def _fake_render_template(template_name, **ctx):
+    """Minimal Jinja stand-in: read templates/<name> and replace {{ expr }}.
+    Supports {{ poll_ms }} / {{ read_only }} and
+    {{ url_for('static', filename='...') }} - that is all index.html uses."""
+    import re
+    path = Path(fake_flask.TEMPLATE_DIR) / template_name
+    html = path.read_text(encoding="utf-8")
+
+    def repl(m):
+        expr = m.group(1).strip()
+        if expr.startswith("url_for("):
+            fn = expr.split("filename='")[1].rstrip("')")
+            return _fake_url_for("static", fn)
+        return str(ctx[expr])
+
+    return re.sub(r"\{\{\s*(.*?)\s*\}\}", repl, html)
+
+
 fake_flask = types.ModuleType("flask")
 fake_flask.Flask = _FakeFlask
 fake_flask.jsonify = lambda obj=None, **kw: obj if obj is not None else kw
 fake_flask.request = _FakeRequest
 fake_flask.Response = _FakeResponse
+fake_flask.url_for = _fake_url_for
+fake_flask.render_template = _fake_render_template
+fake_flask.TEMPLATE_DIR = None
 
 fake_yaml = types.ModuleType("yaml")
 fake_yaml.safe_load = json.loads  # the test config is written as JSON, which is valid YAML
@@ -127,9 +153,13 @@ _counter = [0]
 
 
 def load_app(ui_cfg, client_cls):
-    """Load app.py fresh into a temp dir with the given ui config and fake client."""
+    """Load app.py fresh into a temp dir (with templates/ and static/ copied
+    alongside, as in the real repo) with the given ui config and fake client."""
     tmp = Path(tempfile.mkdtemp())
     shutil.copy(APP_SRC, tmp / "app.py")
+    shutil.copytree(APP_SRC.parent / "templates", tmp / "templates")
+    shutil.copytree(APP_SRC.parent / "static", tmp / "static")
+    fake_flask.TEMPLATE_DIR = tmp / "templates"
     key = base64.b64encode(b"\x01" * 32).decode()
     cfg = {"lamp": {"host": "192.0.2.1", "port": 6053, "api_key": key}, "ui": ui_cfg}
     (tmp / "config.local.yaml").write_text(json.dumps(cfg), encoding="utf-8")
@@ -139,7 +169,7 @@ def load_app(ui_cfg, client_cls):
     spec = importlib.util.spec_from_file_location(name, tmp / "app.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return mod
+    return mod, tmp
 
 
 def wait_for(predicate, timeout=5.0):
@@ -154,7 +184,7 @@ def wait_for(predicate, timeout=5.0):
 # --- tests -----------------------------------------------------------------
 
 def test_basic():
-    app = load_app({"host": "127.0.0.1", "port": 8080, "poll_ms": 500}, _FakeAPIClient)
+    app, tmp = load_app({"host": "127.0.0.1", "port": 8080, "poll_ms": 500}, _FakeAPIClient)
     assert wait_for(lambda: app._conn["status"] == "connected"), "api loop did not connect"
     assert app._device["name"] == "galaxy-evolve-lamp-01"
     assert app._device["mac"] == "AA:BB:CC:DD:EE:FF"
@@ -177,11 +207,22 @@ def test_basic():
     ev = app._events[-1]
     assert ev["from"] == "off" and ev["to"] == "on" and ev["name"] == "Star Button", ev
 
-    # index page renders poll interval and read-only flag, controls present
-    body = app.index().body
-    assert "__POLL_MS__" not in body and "500" in body
-    assert "READ_ONLY = false" in body
-    assert "light.turn_on" in body, "controls missing in read-write mode"
+    # index page: real template rendered with config injected as data attributes,
+    # referencing the vendored Bulma/Alpine assets
+    body = app.index()
+    assert isinstance(body, str) and "INDEX_HTML" not in body
+    assert 'data-poll-ms="500"' in body, body[:200]
+    assert 'data-read-only="false"' in body
+    assert "vendor/bulma.min.css" in body and "vendor/alpine.cdn.min.js" in body
+    assert "static/app.js" in body and "x-data=\"lampRemote()\"" in body
+
+    # controls live in the template (service calls) + Alpine component
+    # (static/app.js), guarded by readOnly
+    js = (tmp / "static" / "app.js").read_text(encoding="utf-8")
+    for needle in ("if (this.readOnly) return", "entityId(e)", "/api/command", "/api/state"):
+        assert needle in js, f"missing in static/app.js: {needle}"
+    assert 'light.turn_on' in body and 'fan.set_speed' in body and 'switch.turn_off' in body, \
+        "service calls missing in templates/index.html"
 
     # command endpoint accepts and executes via the (fake) API client
     _FakeRequest._json = {"entity_id": "light.rgbw_light", "service": "light.turn_on",
@@ -193,13 +234,14 @@ def test_basic():
 
 
 def test_read_only():
-    app = load_app({"host": "127.0.0.1", "port": 8080, "poll_ms": 500, "read_only": True},
-                   _FakeAPIClient)
+    app, tmp = load_app({"host": "127.0.0.1", "port": 8080, "poll_ms": 500, "read_only": True},
+                        _FakeAPIClient)
     assert app.READ_ONLY is True
     assert wait_for(lambda: app._conn["status"] == "connected")
-    body = app.index().body
-    assert "READ_ONLY = true" in body
-    assert "if(!READ_ONLY)" in body, "control rendering must be guarded by READ_ONLY"
+    body = app.index()
+    assert 'data-read-only="true"' in body, "read-only flag not injected into template"
+    template = (tmp / "templates" / "index.html").read_text(encoding="utf-8")
+    assert "!readOnly" in template, "controls in template must be guarded by readOnly"
     _FakeRequest._json = {"entity_id": "light.rgbw_light", "service": "light.turn_on", "data": {}}
     out = app.api_command()
     assert isinstance(out, tuple) and out[1] == 403, out
@@ -207,7 +249,7 @@ def test_read_only():
 
 
 def test_backoff():
-    app = load_app({"host": "127.0.0.1", "port": 8080, "poll_ms": 500}, _FailAPIClient)
+    app, _ = load_app({"host": "127.0.0.1", "port": 8080, "poll_ms": 500}, _FailAPIClient)
     seen = []
     deadline = time.time() + 8
     while time.time() < deadline:
@@ -247,6 +289,8 @@ def test_single_instance():
         "        return lambda fn: fn\n"
         "    def run(self, **kw): time.sleep(60)\n"
         "def jsonify(o=None, **kw): return o if o is not None else kw\n"
+        "def render_template(name, **ctx): return ''\n"
+        "def url_for(endpoint, filename=None): return '/' + endpoint + '/' + (filename or '')\n"
         "class _Req:\n"
         "    @staticmethod\n"
         "    def get_json(force=False): return {}\n"

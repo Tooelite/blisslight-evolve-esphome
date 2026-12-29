@@ -60,6 +60,14 @@ if ! "$PYTHON" -m pip install --disable-pip-version-check -q "${PIP_ARGS[@]}" -r
   exit 1
 fi
 
+# --- vendor files (what: pinned Bulma CSS + Alpine.js into static/vendor/,
+# sha256-verified against vendor.lock; needs network only when missing).
+# After this the app runs fully offline. ---
+if ! bash "$DIR/fetch-vendor.sh"; then
+  echo "Error: could not fetch/verify the frontend vendor files - see output above."
+  exit 1
+fi
+
 # --- preflight (what: prove the app can actually start): all three packages
 # must be importable with the chosen interpreter. Catches a broken venv or a
 # partial install even if pip exited 0. If any package is missing, list them

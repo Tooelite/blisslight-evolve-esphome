@@ -1,0 +1,41 @@
+/* Lamp Remote - small overrides on top of Bulma (dark theme via data-theme="dark"
+   on <html>). The framework itself lives in vendor/bulma.min.css. */
+
+body {
+  padding-bottom: 2rem;
+}
+
+/* event log / raw dumps / device logs */
+.lamp-pre {
+  font-size: 0.75rem;
+  max-height: 16rem;
+  overflow: auto;
+  padding: 0.5rem;
+  border-radius: 6px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* entity cards: equal height per row */
+.card {
+  height: 100%;
+}
+
+/* keep the brightness/speed sliders compact next to the buttons */
+.slider {
+  max-width: 180px;
+}
+
+/* attribute key column in the per-entity raw table */
+.attr-key {
+  white-space: nowrap;
+}
+
+/* reserve a line for command feedback so the layout does not jump */
+.min-feedback {
+  min-height: 1.2em;
+}
+
+details summary {
+  cursor: pointer;
+}

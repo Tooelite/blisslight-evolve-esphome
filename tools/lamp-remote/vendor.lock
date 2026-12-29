@@ -1,0 +1,21 @@
+{
+  "comment": "Pinned frontend vendor files. fetch-vendor.sh (called by start.sh) downloads them into static/vendor/ and verifies the sha256. The app itself then runs fully offline. Files are git-ignored; the lock file is the source of truth.",
+  "files": [
+    {
+      "name": "bulma.min.css",
+      "url": "https://cdn.jsdelivr.net/npm/bulma@1.0.4/css/bulma.min.css",
+      "sha256": "67fa26df1ca9e95d8f2adc7c04fa1b15fa3d24257470ebc10cc68b9aab914bee",
+      "version": "1.0.4",
+      "license": "MIT",
+      "project": "https://bulma.io/"
+    },
+    {
+      "name": "alpine.cdn.min.js",
+      "url": "https://cdn.jsdelivr.net/npm/alpinejs@3.17.6/dist/cdn.min.js",
+      "sha256": "ec12bbfe1107631b4947819a300ba3a10d648ce440902b66e791f97c044c23fe",
+      "version": "3.17.6",
+      "license": "MIT",
+      "project": "https://alpinejs.dev/"
+    }
+  ]
+}
