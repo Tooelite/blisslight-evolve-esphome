@@ -74,6 +74,7 @@ The implementation lives in [`tools/lamp-remote/`](../../tools/lamp-remote/) in 
 
 ## Open points / outlook
 
+- Packaging as a system-integrated installer (`.deb` with XFCE menu entry, launcher in `/usr/bin`, writable state under `~/.local/share/lamp-remote`) was discussed on 2026-12-29 and deliberately postponed until the app is final (first real run on the laptop is still pending). Until then, installation is the git clone + `./start.sh` workflow. Decision owner: the user.
 - Multiple lamps (Evolve + later SK20) selectable via a config profile.
 - Group/label entities per model (Evolve: Star Light/Star Laser/Star Motor; SK20: SK20 Light/Laser/Motor).
 - Optional: multiple lamps selectable via config profile (implemented later; `ui.read_only` already exists as a per-run switch).
