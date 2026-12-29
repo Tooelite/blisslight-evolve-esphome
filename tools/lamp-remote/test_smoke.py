@@ -16,7 +16,10 @@ Covers also the first-run setup form: without config.local.yaml the app starts
 "unconfigured", POST /api/setup validates (host/port/key like Endpoint.kt in the
 Android app), writes config.local.yaml with mode 600, refuses a second save
 (409) and connects; the key is never part of /api/state. Also checks that
-start.sh no longer aborts when config.local.yaml is missing.
+start.sh no longer aborts when config.local.yaml is missing, that start.sh
+prints the UI URL from lamp-remote.url, and (regression test for the first
+real laptop run) that start.sh releases its flock guard on lamp-remote.lock
+before spawning app.py, so the app can take the exclusive lock itself.
 """
 
 import base64
@@ -462,6 +465,61 @@ def test_start_prints_url():
     print("test_start_prints_url OK  (start.sh prints the UI URL from lamp-remote.url)")
 
 
+def test_start_releases_lock():
+    """Regression test for the first real laptop run, which died with
+    "exited during startup" / "already running" in lamp-remote.log: start.sh
+    holds a flock guard on lamp-remote.lock (fd 9) against concurrent starts,
+    but it MUST release that lock (and not let the child inherit fd 9) before
+    spawning app.py. app.py takes an exclusive flock on the SAME file itself via
+    a fresh open() - and flock() treats an inherited fd as a separate lock
+    holder, so while start.sh keeps fd 9 locked the app can never acquire the
+    lock and exits immediately. The fake python3 below mimics app.py's own
+    flock on a fresh fd exactly; with the bug, start.sh fails here."""
+    tmp = Path(tempfile.mkdtemp())
+    for f in ("start.sh", "fetch-vendor.sh", "vendor.lock", "requirements.txt", "app.py"):
+        shutil.copy(APP_SRC.parent / f, tmp / f)
+    bin_dir = tmp / "bin"
+    bin_dir.mkdir()
+    for tool in ("bash", "dirname", "flock", "nohup", "seq", "sleep", "cat", "rm"):
+        os.symlink(shutil.which(tool), bin_dir / tool)
+    fake_py = bin_dir / "python3"
+    fake_py.write_text(
+        "#!/usr/bin/env bash\n"
+        "case \"${1:-}\" in *app.py)\n"
+        "  exec 8>lamp-remote.lock\n"   # fresh open() of the lock file, like app.py
+        "  if ! flock -n 8; then\n"
+        "    echo 'Lamp Remote is already running (lamp-remote.lock is held by another process).'\n"
+        "    exit 1\n"
+        "  fi\n"
+        "  printf '%s\\n' $$ > lamp-remote.pid\n"
+        "  echo 'http://127.0.0.1:8080' > lamp-remote.url\n"
+        "  exec sleep 60;;\n"
+        "esac\n"
+        "if [ \"${1:-}\" = \"-m\" ] && [ \"${2:-}\" = \"venv\" ]; then exit 1; fi\n"
+        "exit 0\n",
+        encoding="utf-8")
+    fake_py.chmod(0o755)
+    env = {"PATH": str(bin_dir)}
+    p = subprocess.run(["bash", "start.sh"], cwd=tmp, env=env,
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    out = p.stdout + p.stderr
+    pid = None
+    try:
+        assert p.returncode == 0, out
+        assert "exited during startup" not in out, out
+        assert "Open in the browser: http://127.0.0.1:8080" in out, out
+        pid = int((tmp / "lamp-remote.pid").read_text().strip())
+        assert (tmp / "lamp-remote.url").read_text().strip() == "http://127.0.0.1:8080"
+    finally:
+        if pid is not None:
+            try:
+                os.kill(pid, 15)
+            except OSError:
+                pass
+    print("test_start_releases_lock OK  (start.sh releases the guard lock before spawning; "
+          "the app can take its own flock on lamp-remote.lock)")
+
+
 def main():
     sys.modules["flask"] = fake_flask
     sys.modules["yaml"] = fake_yaml
@@ -473,7 +531,8 @@ def main():
     test_setup_form()
     test_start_without_config()
     test_start_prints_url()
-    print("SMOKE TEST OK - all 7 tests passed")
+    test_start_releases_lock()
+    print("SMOKE TEST OK - all 8 tests passed")
 
 
 if __name__ == "__main__":

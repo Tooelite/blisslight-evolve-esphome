@@ -97,6 +97,15 @@ if [ -f "$DIR/lamp-remote.pid" ]; then
   rm -f "$DIR/lamp-remote.pid"   # stale pid file from a dead run
 fi
 
+# Release the start-guard lock BEFORE spawning the app (and keep fd 9 from
+# being inherited): app.py takes an exclusive flock on the SAME
+# lamp-remote.lock itself via a fresh open() of the file, and flock() treats
+# an inherited fd as a separate lock holder. While we keep fd 9 locked, the
+# app can never acquire the lock and exits immediately with "already
+# running", which start.sh then reports as "exited during startup".
+# After this point the app-level lock plus the pid file are the guards.
+exec 9>&-
+
 # --- start in background; the app takes the lock itself and writes the pid file
 # plus the UI URL (lamp-remote.url), which we print so it can be opened directly ---
 nohup "$PYTHON" "$DIR/app.py" > "$DIR/lamp-remote.log" 2>&1 &
