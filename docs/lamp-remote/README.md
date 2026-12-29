@@ -66,6 +66,8 @@ Source: [Tooelite/blisslight-evolve-esphome-android](https://github.com/Tooelite
 
 ## Code
 
+Setup and usage are documented in the tool's own README: [`tools/lamp-remote/README.md`](../../tools/lamp-remote/README.md) (prerequisites, first-time setup, config, start/stop, troubleshooting, smoke test).
+
 The implementation lives in [`tools/lamp-remote/`](../../tools/lamp-remote/) in this repo: `app.py` (Flask + `aioesphomeapi`; background thread polls the ESPHome Native API with reconnect backoff and keepalive; no HTML in the Python code), `templates/index.html` + `static/app.js` (UI: Bulma 1.0.4 dark theme + Alpine.js 3, one reactive state object the markup binds to, mirroring LampViewModel/LampUiState in the Android app; vendor files pinned+sha256-verified in `vendor.lock`, fetched by `fetch-vendor.sh` so the runtime is fully offline), `start.sh`/`stop.sh` (`start.sh` also performs the setup portably: prefers app-local `.venv/bin/python`, else detects `python3`/`python`, creates or reuses `.venv`, installs `requirements.txt`, fetches vendor files, checks the config), `requirements.txt`, and its own README with first-time setup and usage. Single instance: `start.sh` guards with `flock` + pid file, `app.py` itself holds an exclusive lock on `lamp-remote.lock` and writes `lamp-remote.pid`. Config only local in `config.local.yaml` (excluded via `tools/lamp-remote/.gitignore`), nothing hardcoded; the app is portable and starts from any directory.
 
 ## Open points / outlook

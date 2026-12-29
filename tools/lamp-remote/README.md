@@ -4,27 +4,40 @@ Helper app for a Linux desktop (developed on Debian/XFCE): polls the BlissLights
 
 Concept and decisions: [docs/lamp-remote/README.md](../../docs/lamp-remote/README.md)
 
+## Prerequisites (Debian/Ubuntu laptop)
+
+- `git`, a current `python3` (if the version is too old for the packages, pip says so clearly), `pip`:
+
+  ```bash
+  sudo apt install git python3 python3-venv python3-pip
+  ```
+
+- Network access for the **first setup only** (pip packages + the pinned vendor files). Afterwards the app runs fully offline.
+- The lamp reachable from the laptop in the same WLAN. You need its **IP** (e.g. from the router or the ESPHome logs) and the **API key**: the value of `api.encryption.key` from the lamp's ESPHome YAML (32 bytes, base64-encoded).
+
 ## First-time setup
 
 ```bash
-cd tools/lamp-remote
-cp config.example.yaml config.local.yaml   # then fill in the real values (see below)
+git clone https://github.com/Tooelite/blisslight-evolve-esphome.git
+cd blisslight-evolve-esphome/tools/lamp-remote
+chmod +x start.sh stop.sh fetch-vendor.sh   # only needed if the exec bit was lost (e.g. zip download)
+cp config.example.yaml config.local.yaml    # then fill in the real values (see below)
 ./start.sh
 ```
 
-`start.sh` performs the setup itself, portably (no fixed paths, works from any working directory): it prefers an app-local `.venv/bin/python`, otherwise detects `python3`/`python` on the PATH and creates `.venv` with that interpreter (fallback if `python3-venv` is missing: `pip install --user`), installs `requirements.txt`, downloads the pinned frontend vendor files (Bulma CSS + Alpine.js) into `static/vendor/` via `fetch-vendor.sh` (sha256-verified against `vendor.lock`, network only needed when missing), and verifies that all packages are importable. It also checks that `config.local.yaml` exists before starting. After setup the app runs fully offline.
+`start.sh` performs the whole setup itself, portably (no fixed paths, works from any working directory): it prefers an app-local `.venv/bin/python`, otherwise detects `python3`/`python` on the PATH and creates `.venv` with that interpreter (fallback if `python3-venv` is missing: `pip install --user`), installs `requirements.txt`, downloads the pinned frontend vendor files (Bulma CSS + Alpine.js) into `static/vendor/` via `fetch-vendor.sh` (sha256-verified against `vendor.lock`, network only needed when missing), and verifies that all packages are importable. It also checks that `config.local.yaml` exists before starting.
 
 Create the config: copy `config.example.yaml` to `config.local.yaml` next to `app.py` (git-ignored, never lands in the repo) and fill in the real values:
 
 ```yaml
 lamp:
-  host: 192.168.x.x          # lamp IP on the WLAN
-  port: 6053
-  api_key: "<32-byte key, base64 - value of api.encryption.key in the ESPHome YAML>"
+  host: 192.168.x.x          # IP of the lamp in the WLAN (router / ESPHome logs)
+  port: 6053                 # ESPHome Native API, TCP
+  api_key: "..."             # api.encryption.key from the lamp's ESPHome YAML (32 bytes, base64)
 ui:
-  host: 127.0.0.1            # bind web UI locally only
+  host: 127.0.0.1            # bind the web UI locally only
   port: 8080
-  poll_ms: 500
+  poll_ms: 500               # UI poll interval in ms
   read_only: false           # true = display only, commands rejected with 403
 ```
 
@@ -35,11 +48,20 @@ ui:
 ./stop.sh    # stops via the PID file
 ```
 
-Single instance: `start.sh` guards the start with `flock` on `lamp-remote.lock` (against concurrent starts) and checks `lamp-remote.pid` (against sequential ones). The app itself also takes an exclusive lock on `lamp-remote.lock` at startup and writes `lamp-remote.pid`, so a second `app.py` refuses to start even if the pid file was deleted; the UI port bind is the final guard.
-
 Then open the browser at `http://127.0.0.1:8080` (port per `ui.port`). Log: `lamp-remote.log`.
 
+Single instance: `start.sh` guards the start with `flock` on `lamp-remote.lock` (against concurrent starts) and checks `lamp-remote.pid` (against sequential ones). The app itself also takes an exclusive lock on `lamp-remote.lock` at startup and writes `lamp-remote.pid`, so a second `app.py` refuses to start even if the pid file was deleted; the UI port bind is the final guard.
+
 If `pip install -r requirements.txt` fails (e.g. no network), `start.sh` aborts with a clear error before anything is started. The preflight then verifies that all packages are importable with the chosen interpreter and lists the missing ones if not; the app never starts half-installed.
+
+The app starts only with a valid `config.local.yaml` and otherwise aborts with a clear error message (see `lamp-remote.log`). Nothing is hardcoded; the app is portable and starts from any working directory.
+
+## Troubleshooting
+
+- `start.sh` aborts with an error: read the console output and `lamp-remote.log` (same directory) - config errors, pip failures and vendor hash mismatches are reported there.
+- UI shows "reconnect in N s": the laptop cannot reach the lamp. Check `lamp.host`/`lamp.port`/`lamp.api_key` in `config.local.yaml` and `ping <lamp-ip>`; the UI shows the current reconnect backoff (1 s doubling up to 16 s, like the Android app).
+- Update: `git pull` in the repo. Vendor files are cached in `static/vendor/` and only re-downloaded when missing or changed; `.venv` and installed packages are reused.
+- The app is safe to stop and start repeatedly: `./stop.sh`, then `./start.sh`.
 
 ## UI
 
@@ -47,12 +69,10 @@ Bulma 1.0.4 (dark theme) + Alpine.js 3, both vendored offline into `static/vendo
 
 The UI shows all entities grouped by function (button first), each card with its full raw fields (all attributes as key/value, unfiltered), the complete device info, an event log of all state transitions (recorded server-side with timestamps, so even a press shorter than the poll interval is captured) for USB-C button diagnosis, a collapsible raw JSON dump of the complete state, and a device log stream (only if `logger` is enabled in the firmware YAML).
 
-The app starts only with a valid `config.local.yaml` and otherwise aborts with a clear error message (see `lamp-remote.log`). Nothing is hardcoded; the app is portable and starts from any working directory.
-
 ## Smoke test (no lamp needed)
 
 ```bash
 python3 test_smoke.py
 ```
 
-Runs without third-party packages (flask/yaml/aioesphomeapi are stubbed): verifies config loading, entity grouping, the server-side event log, the index page, the command endpoint, the read-only mode (403) and the reconnect backoff (1 s -> 2 s -> 4 s ...).
+Runs without third-party packages (flask/yaml/aioesphomeapi are stubbed): verifies config loading, entity grouping, the server-side event log, the rendered index page (config injected, vendor assets referenced), the command endpoint, the read-only mode (403), the reconnect backoff (1 s -> 2 s -> 4 s ...), and the single-instance lock (a second app.py process is refused).
