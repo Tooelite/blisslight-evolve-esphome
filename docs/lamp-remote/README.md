@@ -12,7 +12,7 @@ Helper app for a Linux desktop (developed on Debian/XFCE): polls the lamp over t
 - Python 3 on the desktop, packages: `aioesphomeapi`, `flask`, `pyyaml`.
 - Background thread: `APIClient(host, port, noise_psk=api_key)`, `connect()`, `device_info()`, `list_entities()`, `subscribe_states()`; reconnect with backoff.
 - Web server bound to `127.0.0.1` only: `GET /api/state` (snapshot of all entities, UI polls every 500 ms), `POST /api/command` (ESPHome service call, e.g. `light.turn_on` with `brightness`, `fan.set_speed`).
-- Config `config.local.yaml` next to the app (git-ignored, never committed), resolved via `Path(__file__).parent` so the app starts from any working directory. Keys: `lamp.host`, `lamp.port`, `lamp.api_key` (base64, 32 bytes; validated at startup), `ui.host`, `ui.port`, `ui.poll_ms`. Nothing is hardcoded.
+- Config `config.local.yaml` next to the app (git-ignored, never committed), resolved via `Path(__file__).parent` so the app starts from any working directory. Keys: `lamp.host`, `lamp.port`, `lamp.api_key` (base64, 32 bytes; validated at startup), `ui.host`, `ui.port`, `ui.poll_ms`, `ui.read_only` (default `false`; when `true`, controls are hidden and `POST /api/command` answers 403). Nothing is hardcoded.
 
 ## Security
 
@@ -72,6 +72,6 @@ The implementation lives in [`tools/lamp-remote/`](../../tools/lamp-remote/) in 
 
 - Multiple lamps (Evolve + later SK20) selectable via a config profile.
 - Group/label entities per model (Evolve: Star Light/Star Laser/Star Motor; SK20: SK20 Light/Laser/Motor).
-- Optional: read-only mode (display only, no service calls).
+- Optional: multiple lamps selectable via config profile (implemented later; `ui.read_only` already exists as a per-run switch).
 
 [Evolve overview](evolve/overview.md) · [Emulator](evolve/emulator.md) · [Emulator roadmap](evolve/emulator-roadmap.md)

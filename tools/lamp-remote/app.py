@@ -45,6 +45,7 @@ API_KEY = str(_cfg["lamp"]["api_key"]).strip()
 LISTEN_HOST = str(_cfg.get("ui", {}).get("host", "127.0.0.1"))
 LISTEN_PORT = int(_cfg.get("ui", {}).get("port", 8080))
 POLL_MS = int(_cfg.get("ui", {}).get("poll_ms", 500))
+READ_ONLY = bool(_cfg.get("ui", {}).get("read_only", False))
 
 if len(base64.b64decode(API_KEY)) != 32:
     raise SystemExit("lamp.api_key must be base64-encoded 32 bytes (ESPHome api.encryption.key)")
@@ -210,6 +211,7 @@ INDEX_HTML = """<!doctype html>
 <details><summary>Device logs (only if logger is enabled in the firmware YAML)</summary><pre id="logs"></pre></details>
 <script>
 const fmt = s => (s===undefined||s===null)?"-":s;
+const READ_ONLY = __READ_ONLY__;
 const groupTitles = {button:'Cable button', nebula:'Nebula', laser:'Laser', motor:'Motor', light:'Lights', fan:'Fan', switch:'Switches', other:'Other'};
 const groupOrder = ['button','nebula','laser','motor','light','fan','switch','other'];
 async function refresh(){
@@ -243,16 +245,16 @@ async function refresh(){
           <div class="row muted"><span>last change: ${e.updated||'-'}</span></div>`;
       } else if(e.type==='light'){
         const bri = Math.round((e.attrs.brightness??255)/255*100);
-        html += `<div class="row"><span class="muted">Brightness ${on?bri:0}%</span>
+        if(!READ_ONLY) html += `<div class="row"><span class="muted">Brightness ${on?bri:0}%</span>
           <span><input type="range" min="1" max="100" value="${on?bri:100}" onchange="cmd('${id}','light.turn_on',{brightness:Math.round(this.value/100*255)})">
           <button class="${on?'':'off'}" onclick="cmd('${id}','light.${on?'turn_off':'turn_on'}')">${on?'Off':'On'}</button></span></div>`;
       } else if(e.type==='fan'){
         const sp = e.attrs.percentage ?? (on?50:0);
-        html += `<div class="row"><span class="muted">Speed ${fmt(sp)}%</span>
+        if(!READ_ONLY) html += `<div class="row"><span class="muted">Speed ${fmt(sp)}%</span>
           <span><input type="range" min="0" max="100" value="${sp}" onchange="cmd('${id}','fan.set_speed',{speed:this.value})">
           <button class="${on?'':'off'}" onclick="cmd('${id}','fan.${on?'turn_off':'turn_on'}')">${on?'Off':'On'}</button></span></div>`;
       } else if(e.type==='switch'){
-        html += `<div class="row"><span></span><button class="${on?'':'off'}" onclick="cmd('${id}','switch.${on?'turn_off':'turn_on'}')">${on?'Off':'On'}</button></div>`;
+        if(!READ_ONLY) html += `<div class="row"><span></span><button class="${on?'':'off'}" onclick="cmd('${id}','switch.${on?'turn_off':'turn_on'}')">${on?'Off':'On'}</button></div>`;
       }
       for(const [k,v] of Object.entries(e.attrs||{}).sort((a,b)=>a[0].localeCompare(b[0]))){
         html += `<div class="row muted"><span>${k}</span><span>${typeof v==='object'?JSON.stringify(v):String(v)}</span></div>`;
@@ -278,7 +280,7 @@ refresh(); setInterval(refresh, __POLL_MS__);
 
 @app.route("/")
 def index():
-    return Response(INDEX_HTML.replace("__POLL_MS__", str(POLL_MS)), mimetype="text/html")
+    return Response(INDEX_HTML.replace("__POLL_MS__", str(POLL_MS)).replace("__READ_ONLY__", "true" if READ_ONLY else "false"), mimetype="text/html")
 
 
 @app.route("/api/state")
@@ -298,6 +300,8 @@ def api_state():
 
 @app.route("/api/command", methods=["POST"])
 def api_command():
+    if READ_ONLY:
+        return jsonify({"error": "read-only mode (ui.read_only: true)"}), 403
     body = request.get_json(force=True)
     entity_id = body["entity_id"]
     service = body["service"]

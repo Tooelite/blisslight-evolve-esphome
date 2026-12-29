@@ -24,6 +24,7 @@ ui:
   host: 127.0.0.1            # bind web UI locally only
   port: 8080
   poll_ms: 500
+  read_only: false           # true = display only, commands rejected with 403
 ```
 
 ## Start / Stop
@@ -45,4 +46,4 @@ The app starts only with a valid `config.local.yaml` and otherwise aborts with a
 python3 test_smoke.py
 ```
 
-Runs without third-party packages (flask/yaml/aioesphomeapi are stubbed): verifies config loading, entity grouping, the server-side event log, the index page and the command endpoint.
+Runs without third-party packages (flask/yaml/aioesphomeapi are stubbed): verifies config loading, entity grouping, the server-side event log, the index page, the command endpoint, the read-only mode (403) and the reconnect backoff (1 s -> 2 s -> 4 s ...).

@@ -5,7 +5,8 @@ Smoke test for app.py - runs without the lamp and without third-party packages.
 flask, yaml and aioesphomeapi are stubbed, so the test works with a plain
 python3: it loads app.py into a temp directory with a test config.local.yaml
 (JSON is valid YAML) and verifies config loading, entity grouping, the
-server-side event log, the index page and the command endpoint.
+server-side event log, the index page, the command endpoint, the read-only
+mode and the reconnect backoff.
 
 Run from tools/lamp-remote/:  python3 test_smoke.py
 """
@@ -66,6 +67,8 @@ fake_yaml.safe_load = json.loads  # the test config is written as JSON, which is
 
 
 class _FakeAPIClient:
+    """Working fake lamp: connect succeeds, three entities, services recorded."""
+
     def __init__(self, host, port, password=None, noise_psk=None):
         self.host, self.port, self.noise_psk = host, port, noise_psk
         self.services = []
@@ -101,44 +104,65 @@ class _FakeAPIClient:
         self.services.append((service, data))
 
 
+class _FailAPIClient:
+    """Fake lamp that never connects, to exercise the reconnect backoff."""
+
+    def __init__(self, host, port, password=None, noise_psk=None):
+        pass
+
+    async def connect(self):
+        raise ConnectionError("no lamp in test")
+
+
 fake_aio = types.ModuleType("aioesphomeapi")
 fake_aio.APIClient = _FakeAPIClient
 
 
-# --- test ------------------------------------------------------------------
+# --- helpers ---------------------------------------------------------------
 
-def main():
+_counter = [0]
+
+
+def load_app(ui_cfg, client_cls):
+    """Load app.py fresh into a temp dir with the given ui config and fake client."""
     tmp = Path(tempfile.mkdtemp())
     shutil.copy(APP_SRC, tmp / "app.py")
     key = base64.b64encode(b"\x01" * 32).decode()
-    cfg = {"lamp": {"host": "192.0.2.1", "port": 6053, "api_key": key},
-           "ui": {"host": "127.0.0.1", "port": 8080, "poll_ms": 500}}
+    cfg = {"lamp": {"host": "192.0.2.1", "port": 6053, "api_key": key}, "ui": ui_cfg}
     (tmp / "config.local.yaml").write_text(json.dumps(cfg), encoding="utf-8")
+    fake_aio.APIClient = client_cls
+    _counter[0] += 1
+    name = f"lamp_remote_app_{_counter[0]}"
+    spec = importlib.util.spec_from_file_location(name, tmp / "app.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
-    sys.modules["flask"] = fake_flask
-    sys.modules["yaml"] = fake_yaml
-    sys.modules["aioesphomeapi"] = fake_aio
 
-    spec = importlib.util.spec_from_file_location("lamp_remote_app", tmp / "app.py")
-    app = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(app)
+def wait_for(predicate, timeout=5.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return False
 
-    # the background api_loop should connect with the fake client and list entities
-    deadline = time.time() + 5
-    while time.time() < deadline and app._conn["status"] != "connected":
-        time.sleep(0.05)
-    assert app._conn["status"] == "connected", "api loop did not connect"
+
+# --- tests -----------------------------------------------------------------
+
+def test_basic():
+    app = load_app({"host": "127.0.0.1", "port": 8080, "poll_ms": 500}, _FakeAPIClient)
+    assert wait_for(lambda: app._conn["status"] == "connected"), "api loop did not connect"
     assert app._device["name"] == "galaxy-evolve-lamp-01"
     assert app._device["mac"] == "AA:BB:CC:DD:EE:FF"
+    assert app.READ_ONLY is False
 
     state = app.api_state()
     for k in ("conn", "device", "entities", "last_command", "logs", "events", "last_update"):
         assert k in state, f"missing key in /api/state: {k}"
     ents = state["entities"]
     groups = {e["object_id"]: e["group"] for e in ents.values()}
-    assert groups["rgbw_light"] == "nebula", groups
-    assert groups["star_button"] == "button", groups
-    assert groups["motor"] == "motor", groups
+    assert groups == {"rgbw_light": "nebula", "star_button": "button", "motor": "motor"}, groups
     assert ents[1]["attrs"]["brightness"] == 128
     assert "updated" in ents[1]
 
@@ -150,26 +174,59 @@ def main():
     ev = app._events[-1]
     assert ev["from"] == "off" and ev["to"] == "on" and ev["name"] == "Star Button", ev
 
-    # index page renders the poll interval
-    resp = app.index()
-    body = resp.body if hasattr(resp, "body") else resp.get_data(as_text=True)
+    # index page renders poll interval and read-only flag, controls present
+    body = app.index().body
     assert "__POLL_MS__" not in body and "500" in body
+    assert "READ_ONLY = false" in body
+    assert "light.turn_on" in body, "controls missing in read-write mode"
 
     # command endpoint accepts and executes via the (fake) API client
     _FakeRequest._json = {"entity_id": "light.rgbw_light", "service": "light.turn_on",
                           "data": {"brightness": 200}}
-    out = app.api_command()
-    assert out == {"accepted": True}
-    deadline = time.time() + 5
-    while time.time() < deadline and app._last_command["ok"] is None:
-        time.sleep(0.05)
-    assert app._last_command["ok"] is True, app._last_command
+    assert app.api_command() == {"accepted": True}
+    assert wait_for(lambda: app._last_command["ok"] is True), app._last_command
     assert app._last_command["service"] == "light.turn_on"
+    print("test_basic OK  (groups:", groups, "| last event:", ev, ")")
 
-    print("SMOKE TEST OK")
-    print("routes:", sorted(app.app.routes))
-    print("groups:", groups)
-    print("last event:", ev)
+
+def test_read_only():
+    app = load_app({"host": "127.0.0.1", "port": 8080, "poll_ms": 500, "read_only": True},
+                   _FakeAPIClient)
+    assert app.READ_ONLY is True
+    assert wait_for(lambda: app._conn["status"] == "connected")
+    body = app.index().body
+    assert "READ_ONLY = true" in body
+    assert "if(!READ_ONLY)" in body, "control rendering must be guarded by READ_ONLY"
+    _FakeRequest._json = {"entity_id": "light.rgbw_light", "service": "light.turn_on", "data": {}}
+    out = app.api_command()
+    assert isinstance(out, tuple) and out[1] == 403, out
+    print("test_read_only OK  (command rejected with 403, controls hidden)")
+
+
+def test_backoff():
+    app = load_app({"host": "127.0.0.1", "port": 8080, "poll_ms": 500}, _FailAPIClient)
+    seen = []
+    deadline = time.time() + 8
+    while time.time() < deadline:
+        c = app._conn
+        if c["status"] == "reconnecting" and (not seen or seen[-1] != c["next_retry_in"]):
+            seen.append(c["next_retry_in"])
+        if len(seen) >= 3:
+            break
+        time.sleep(0.01)
+    # backoff doubles from 1.0 s: 1.0 -> 2.0 -> 4.0 (cap 16.0)
+    assert seen[:3] == [1.0, 2.0, 4.0], seen
+    print("test_backoff OK  (next_retry_in sequence:", seen[:3], "...)")
+
+
+def main():
+    sys.modules["flask"] = fake_flask
+    sys.modules["yaml"] = fake_yaml
+    sys.modules["aioesphomeapi"] = fake_aio
+    test_basic()
+    test_read_only()
+    test_backoff()
+    print("SMOKE TEST OK - all 3 tests passed")
 
 
 if __name__ == "__main__":
