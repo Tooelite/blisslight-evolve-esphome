@@ -24,6 +24,25 @@ An independent ESPHome firmware project for local control of star projectors.
 
 <img src="images/star-projectors-banner.jpg" alt="BlissLights Sky Lite Evolve and Nigecue SK20 projecting a starfield" width="680">
 
+## Zuletzt bestätigte Firmware für den BlissLights Evolve
+
+Die zuletzt nachweislich funktionierende Firmware ist **v0.3-dev** vom **16.11.2026**.
+
+| Komponente | Version |
+|---|---|
+| YAML | `galaxy-evolve-v0.3-dev.yaml` |
+| ESPHome | `2026.12.0-dev` |
+| ESPHome-Commit | `602cbff184c105be128a01f8d61994407988a914` |
+| LibreTiny | `1.14.0` |
+| Beken BDK | `3.0.78` |
+| Image | `firmware.uf2` |
+
+**Entscheidend für die WLAN-Funktion war `wifi.hidden: true`.**
+
+Am realen Projektor wurden der erfolgreiche Flash mit Datenverifikation, die WLAN-Verbindung und die verschlüsselte ESPHome-API bestätigt. Eine vollständige Funktionsabnahme aller Hardwarekomponenten steht noch aus.
+
+[Nachweis im Firmware-Repository](docs/evolve/troubleshooting.md#confirmed-evolve-wi-fi-fix-wifihidden-true)
+
 ## Get started
 
 The steps below are for the **BlissLights Sky Lite Evolve**. The firmware lets you control the RGBW nebula, laser and rotation over your local network using Home Assistant.
