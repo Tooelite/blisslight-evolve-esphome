@@ -72,6 +72,8 @@ Already running ESPHome? See how to build, upload and verify an update over Wi-F
 
 ## Hardware
 
+[Hardware-Rekonstruktion REV1.6 und USB-C-Taster](docs/evolve/hardware.md) · [KiCad-Teilplan](hardware/evolve/evolve.kicad_sch) · **Offen** — Versorgung, KEY und LED am Gerät messen.
+
 | Function | CBU / BK7231N | Validation status |
 | --- | --- | --- |
 | RGBW | GPIO6, GPIO26, GPIO24, GPIO9 | Previously documented; not revalidated in the emulator |

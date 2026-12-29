@@ -277,11 +277,11 @@ Target question: why is the cable button non-functional under ESPHome on this la
 - **F1 - Three external polarity variants on GPIO14 exist and are mutually inconsistent:** the working reference (`INPUT_PULLDOWN_16`, `inverted: false`, line idles LOW, reads HIGH while pressed), an unprovenanced web find (`INPUT_PULLUP`, `inverted: true`; its PWM pins match the M4GNV5 SK20/WB3S config, so it is likely SK20-derived, not same-model Evolve), and the M4GNV5 SK20 WB3S config (`INPUT_PULLDOWN_16`, `inverted: true`). None is validated on this device.
 - **F2 - CBU datasheet ([pin definition](https://developer.tuya.com/en/docs/iot/cbu-module-datasheet?id=Ka07pykl5dk4u)):** P14 = module pin 1 = IC pin 11, common GPIO reusable as SPI_SCK. P15 = module pin 21 = IC pin 13, common GPIO reusable as SPI_CS. This confirms GPIO14 is a valid, pinned-out pin; it says nothing about what it is connected to on the projector PCB.
 - **F3 - ESPHome on BK72xx/LibreTiny ([GPIO binary sensor](https://esphome.io/components/binary_sensor/gpio/)):** `use_interrupt` defaults to `false` (polling) on LibreTiny platforms, and pull resistors must be set explicitly via the pin mode; without an explicit pull the input floats. The current YAML sets the pull explicitly, so a floating input is not the explanation, but the mode choice remains unverified.
-- **F4 - LibreTiny/Beken docs ([BK72xx platform](https://docs.libretiny.eu/docs/platform/beken-72xx/), [CBU board](https://docs.libretiny.eu/boards/cbu/)):** BK7231N has internal pull resistors (`INPUT_PULLDOWN` etc.); `INPUT_PULLDOWN_16` is a LibreTiny-specific variant whose exact resistor value is not publicly documented. BK7231N has a ROM download mode (no hard-brick risk on recovery).
-- **F5 - USB-C side:** the CC line only detects attach/orientation ([example explanation](https://www.vitalconngroup.com/blog/usb-c-pinout-explained-what-do-cc1-and-cc2-pins-do)); a button inside the cable must switch some line (VBUS, CC, D+/D-, SBU or GND). Which line, and where it lands on the PCB, can only be determined by measuring the cable and tracing the board.
+- **F4 - LibreTiny/Beken docs ([BK72xx platform](https://docs.libretiny.eu/docs/platform/beken-72xx/), [CBU board](https://docs.libretiny.eu/boards/cbu/)):** BK7231N has internal pull resistors (`INPUT_PULLDOWN` etc.); `INPUT_PULLDOWN_16` is a LibreTiny-specific variant whose exact resistor value is not publicly documented. BK7231N has a ROM download mode.
+- **F5 - USB-C side:** The [REV1.6 photos and measurement plan](hardware.md) identify KEY and LED markings by USB-C. The cable pinout, active circuitry and signal levels are still unknown.
 - **F6 - Current symptom:** the cable button is non-functional on the lamp as of 2026-12-28 ([commit 2fe1bfa](https://github.com/Tooelite/blisslight-evolve-esphome/commit/2fe1bfa1b8dfcc7ae79de6e9629de3cdf4c3e8d4)); the reverted 2026-12-27 active-low edit never ran on the projector and does not explain the symptom.
-- **F9 - ESPHome source check (esphome/esphome, dev branch, 2026-12-29):** ESPHome has no special "USB-C cable button" mechanism; a button only works as a plain GPIO level change (button to GND with `INPUT_PULLUP` + `inverted: true`, or to 3.3 V with `INPUT_PULLDOWN` + `inverted: false` - the reference polarity). On bk72xx, `use_interrupt` defaults to `false` (`esphome/components/gpio/binary_sensor/__init__.py`), so the pin is sampled in `loop()` on every main-loop iteration (`gpio_binary_sensor.cpp`) - not on a slow interval - and short presses are caught as long as they outlast one loop iteration; `on_multi_click` works from the published state changes. If the cable button switches VBUS/CC/PD instead of a GPIO, no firmware can see it; only a PD controller chip (ESPHome `fusb302b`, I2C, ESP32-class hosts) could observe that, and whether the projector PCB has one is a phase B question. USB host/tinyusb components do not exist for bk72xx.
-- **F8 - YAML is compile-time only (to verify against the flashed image):** any button-config change (pin, mode, `inverted`, entities) requires a rebuilt ESPHome image flashed over UART; the running firmware never changes from YAML alone. OTA is not available until the 6b gate exists (2026-12-27 OTA bricked the lamp). Open question: whether the currently flashed image matches the repo YAML button block is unverified - the phase 6c image-vs-YAML comparison is pending and needs the laptop. To verify: run the phase 6c comparison, and for any YAML change build a new image via the build pipeline and flash it over UART with backup and readback (phase E authorization required).
+- **F9 - ESPHome source check (esphome/esphome, dev branch, 2026-12-29):** ESPHome has no special "USB-C cable button" mechanism; a button only works as a plain GPIO level change (button to GND with `INPUT_PULLUP` + `inverted: true`, or to 3.3 V with `INPUT_PULLDOWN` + `inverted: false` - the reference polarity). On bk72xx, `use_interrupt` defaults to `false` (`esphome/components/gpio/binary_sensor/__init__.py`), so the pin is sampled in `loop()` on every main-loop iteration (`gpio_binary_sensor.cpp`) - not on a slow interval - and short presses are caught as long as they outlast one loop iteration; `on_multi_click` works from the published state changes. Power interruption may prevent the firmware from reporting an event. Check the supply and KEY together before inferring a protocol or GPIO.
+- **F8 - YAML is compile-time only (to verify against the flashed image):** any button-config change (pin, mode, `inverted`, entities) requires a rebuilt ESPHome image flashed over UART; the running firmware never changes from YAML alone. OTA is not available until the 6b gate exists (the cause of the reported outage is unconfirmed). Open question: whether the currently flashed image matches the repo YAML button block is unverified - the phase 6c image-vs-YAML comparison is pending and needs the laptop. To verify: run the phase 6c comparison, and for any YAML change build a new image via the build pipeline and flash it over UART with backup and readback (phase E authorization required).
 - **F7 - Causes not yet excluded:** (a) the button does not reach a GPIO at all (cable may switch power or a CC/PD line instead of a CBU input); (b) wrong polarity/mode for this unit; (c) the flashed image contains a wrong button block (not yet compared, todo step 1); (d) pin conflict (GPIO14 is reusable as SPI_SCK); (e) defective cable, receptacle or button path; (f) app-side entity mismatch (button works on the device but is not surfaced in the app).
 
 ### Investigation plan (battle plan)
@@ -300,32 +300,8 @@ Target question: why is the cable button non-functional under ESPHome on this la
 
 ### Phase E preparation (proposal, not yet authorized)
 
-Diagnostic build for the real lamp: register every free candidate GPIO as an internal binary_sensor, so Lamp Remote (full raw dump plus button event log) can watch all pins at once while the cable button is pressed.
+Start with [the physical measurements](hardware.md). Compare the measured signal with the existing named Star Button entity if the lamp is reachable. Record the installed build first. A missing event cannot distinguish a missed pulse, a disconnected client, a reset or the wrong input.
 
-| Candidate pin | Note |
-| --- | --- |
-| GPIO14 | current firmware hypothesis (`star_button`) |
-| GPIO0, GPIO1 | free (UART2) |
-| GPIO16, GPIO17 | free (SPI MOSI/MISO) |
-| GPIO20, GPIO21 | free (I2C1 / JTAG TCK/TMS) |
-| GPIO22 | free (JTAG TDI) |
-| GPIO28 | free |
-| GPIO23 (ADC3) | analog input; measure with a multimeter instead of a binary_sensor |
+Only if a diagnostic build is needed, expose a **named** binary sensor for the measured, electrically safe input. Leave `internal` false for API observation ([ESPHome binary sensor options](https://esphome.io/components/binary_sensor/)). Reuse the existing sensor if it already owns the pin. Do not blanket-enable pull-ups or repurpose UART, PWM or unidentified nets. Choose the mode and polarity from phases A–C.
 
-Excluded: GPIO6/7/8/9/24/26 (PWM outputs in use), GPIO15 (status LED), GPIO10/11 (UART1, flashing).
-
-Sketch (one block per candidate pin; verify the exact syntax against the [ESPHome GPIO binary sensor docs](https://esphome.io/components/binary_sensor/gpio/) before use):
-
-```yaml
-binary_sensor:
-  - platform: gpio
-    id: diag_gpio14
-    name: Diag GPIO14
-    internal: true
-    pin:
-      number: GPIO14
-      mode: INPUT_PULLUP
-```
-
-Procedure: back up the current image first (phase 6c procedure), flash the diagnostic build over UART, open Lamp Remote, press and release the cable button, and read off which diag entity changed. Polarity is unknown by design - any transition on any candidate pin is the signal. Requires the explicit authorization of phase E; the emulator cannot substitute for this (see emulator limit above). Note: polling is not the bottleneck - the native API pushes state changes via `subscribe_states`, and Lamp Remote additionally records every transition server-side with a timestamp, so even a press shorter than the UI poll interval is captured. The gap is entity coverage: the running firmware exposes only GPIO14 as a button entity, so a button wired to any other pin produces no state change at all, no matter how often you poll.
- Phases A/B are prerequisites for any hardware conclusion; phase C can proceed in parallel from the image and docs.
+After backup and the separately approved installation, confirm entity discovery, compare press and release times with the electrical trace and verify the image by readback. The API reports published states. Short pulses can be missed before publication. Phase C can proceed independently when the private image is available.
