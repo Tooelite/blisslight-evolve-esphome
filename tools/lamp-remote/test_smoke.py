@@ -397,9 +397,10 @@ def test_setup_form():
 
 
 def test_start_without_config():
-    """start.sh must NOT abort when config.local.yaml is missing (the setup form
-    appears in the UI instead); it proceeds to python detection. Run start.sh
-    with a minimal PATH (no python3/python) so it stops right at detection."""
+    """start.sh does not check the config at all anymore (that moved into the
+    app/UI): without config.local.yaml it must proceed straight to python
+    detection. Run start.sh with a minimal PATH (no python3/python) so it stops
+    right at detection."""
     tmp = Path(tempfile.mkdtemp())
     shutil.copy(APP_SRC.parent / "start.sh", tmp / "start.sh")
     bin_dir = tmp / "bin"
@@ -412,10 +413,9 @@ def test_start_without_config():
     out = p.stdout + p.stderr
     assert p.returncode != 0, out
     assert "no python interpreter found" in out, out
-    assert "setup form" in out, "missing config must be noted, not fatal: %r" % out
-    assert "config.local.yaml not found" not in out, out
+    assert "config.local.yaml" not in out, "start.sh must not mention the config anymore: %r" % out
     assert not (tmp / "config.local.yaml").exists()
-    print("test_start_without_config OK  (start.sh proceeds without config.local.yaml)")
+    print("test_start_without_config OK  (start.sh ignores a missing config.local.yaml)")
 
 
 def main():

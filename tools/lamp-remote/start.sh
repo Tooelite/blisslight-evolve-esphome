@@ -1,21 +1,16 @@
 #!/usr/bin/env bash
 # Lamp Remote - setup + start (portable: callable from any directory).
 # Detects a python interpreter, creates/uses an app-local virtual environment,
-# installs the Python packages, notes a missing config (first start is configured
-# via the setup form in the web UI), guards against double starts,
-# then starts app.py in the background.
+# installs the Python packages, guards against double starts, then starts app.py
+# in the background. The lamp config (config.local.yaml) is handled by the app
+# itself: on first start the web UI shows a setup form and creates the file.
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$DIR"
 
-# --- config check (existence only, informational; validity is checked by app.py
-# at startup). A missing config.local.yaml is NOT an error: on first open the web
-# UI shows a setup form (lamp host + API key) and saves it as config.local.yaml. ---
-if [ ! -f config.local.yaml ]; then
-  echo "Note: no config.local.yaml found - on first open the web UI shows a setup form"
-  echo "      (lamp host + API key); saving creates config.local.yaml (mode 600, git-ignored)."
-  echo "      To preconfigure manually instead: cp config.example.yaml config.local.yaml and edit it."
-fi
+# --- no config check here: config.local.yaml is optional. A missing file is
+# handled entirely by the app/UI (setup form on first open, see app.py);
+# validity of an existing file is checked by app.py at startup. ---
 
 # --- python detection (portable: app-local .venv first, then PATH lookup) ---
 if [ -x "$DIR/.venv/bin/python" ]; then

@@ -35,7 +35,7 @@ ui:
   read_only: false           # true = display only, commands rejected with 403
 ```
 
-`start.sh` performs the whole setup itself, portably (no fixed paths, works from any working directory): it prefers an app-local `.venv/bin/python`, otherwise detects `python3`/`python` on the PATH and creates `.venv` with that interpreter (fallback if `python3-venv` is missing: `pip install --user`), installs `requirements.txt`, downloads the pinned frontend vendor files (Bulma CSS + Alpine.js) into `static/vendor/` via `fetch-vendor.sh` (sha256-verified against `vendor.lock`, network only needed when missing), and verifies that all packages are importable. A missing `config.local.yaml` is not an error anymore - `start.sh` only prints a note and the setup form appears in the UI; a present but invalid config aborts the app at startup with a clear message in `lamp-remote.log`.
+`start.sh` performs the whole setup itself, portably (no fixed paths, works from any working directory): it prefers an app-local `.venv/bin/python`, otherwise detects `python3`/`python` on the PATH and creates `.venv` with that interpreter (fallback if `python3-venv` is missing: `pip install --user`), installs `requirements.txt`, downloads the pinned frontend vendor files (Bulma CSS + Alpine.js) into `static/vendor/` via `fetch-vendor.sh` (sha256-verified against `vendor.lock`, network only needed when missing), and verifies that all packages are importable. `start.sh` does not touch the config at all: a missing `config.local.yaml` is handled by the app (setup form in the UI on first open), and a present but invalid config aborts the app at startup with a clear message in `lamp-remote.log`.
 
 ## Start / Stop
 
