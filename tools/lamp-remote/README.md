@@ -8,10 +8,11 @@ Concept and decisions: [docs/lamp-remote/README.md](../../docs/lamp-remote/READM
 
 ```bash
 cd tools/lamp-remote
-python3 -m venv .venv        # optional; start.sh picks up an existing .venv automatically
-. .venv/bin/activate
-pip install -r requirements.txt
+cp config.example.yaml config.local.yaml   # then fill in the real values (see below)
+./start.sh
 ```
+
+`start.sh` performs the Python setup itself: it detects `python3` and `pip`, reuses an existing `.venv` next to the app or creates one (fallback if `python3-venv` is missing: `pip install --user`), installs `requirements.txt`, and verifies that all packages are importable. It also checks that `config.local.yaml` exists before starting.
 
 Create the config: copy `config.example.yaml` to `config.local.yaml` next to `app.py` (git-ignored, never lands in the repo) and fill in the real values:
 
@@ -30,7 +31,7 @@ ui:
 ## Start / Stop
 
 ```bash
-./start.sh   # preflight (python3 + packages), starts app.py in the background, PID in lamp-remote.pid
+./start.sh   # python setup + preflight + start app.py in the background, PID in lamp-remote.pid
 ./stop.sh    # stops via the PID file
 ```
 

@@ -9,3 +9,4 @@ ui:
   host: 127.0.0.1            # bind the web UI locally only
   port: 8080
   poll_ms: 500
+  read_only: false           # true = display only, commands rejected with 403
