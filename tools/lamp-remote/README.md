@@ -44,7 +44,7 @@ ui:
 ./stop.sh    # stops via the PID file
 ```
 
-Then open the browser at `http://127.0.0.1:8080` (port per `ui.port`). Log: `lamp-remote.log`.
+On success `start.sh` prints the exact address to open, e.g. `Open in the browser: http://127.0.0.1:8080` (clickable in most terminals; host/port come from `ui.host`/`ui.port`, default `http://127.0.0.1:8080`). The app writes the same URL to `lamp-remote.url` next to `app.py` and logs it to `lamp-remote.log`.
 
 Single instance: `start.sh` guards the start with `flock` on `lamp-remote.lock` (against concurrent starts) and checks `lamp-remote.pid` (against sequential ones). The app itself also takes an exclusive lock on `lamp-remote.lock` at startup and writes `lamp-remote.pid`, so a second `app.py` refuses to start even if the pid file was deleted; the UI port bind is the final guard.
 

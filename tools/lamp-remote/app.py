@@ -59,6 +59,7 @@ BASE_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = BASE_DIR / "config.local.yaml"
 LOCK_PATH = BASE_DIR / "lamp-remote.lock"   # single-instance lock, see __main__
 PID_PATH = BASE_DIR / "lamp-remote.pid"     # written by the app itself, see __main__
+URL_PATH = BASE_DIR / "lamp-remote.url"     # UI URL for start.sh to print, see __main__
 
 
 def _load_config():
@@ -438,7 +439,9 @@ if __name__ == "__main__":
     except BlockingIOError:
         raise SystemExit("Lamp Remote is already running (lamp-remote.lock is held by another process).")
     PID_PATH.write_text(str(os.getpid()), encoding="utf-8")
+    URL_PATH.write_text(f"http://{LISTEN_HOST}:{LISTEN_PORT}\n", encoding="utf-8")
     atexit.register(lambda: PID_PATH.unlink(missing_ok=True))
+    atexit.register(lambda: URL_PATH.unlink(missing_ok=True))
     _, tgt = _target_snapshot()
     lamp_desc = f"{tgt['host']}:{tgt['port']}" if tgt["host"] else "not configured (setup form in the web UI)"
     print(f"Lamp Remote: http://{LISTEN_HOST}:{LISTEN_PORT}  (lamp: {lamp_desc}, PID {os.getpid()})")

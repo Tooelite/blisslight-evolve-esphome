@@ -97,18 +97,24 @@ if [ -f "$DIR/lamp-remote.pid" ]; then
   rm -f "$DIR/lamp-remote.pid"   # stale pid file from a dead run
 fi
 
-# --- start in background; the app takes the lock itself and writes the pid file ---
-nohup "$PYTHON" app.py > lamp-remote.log 2>&1 &
+# --- start in background; the app takes the lock itself and writes the pid file
+# plus the UI URL (lamp-remote.url), which we print so it can be opened directly ---
+nohup "$PYTHON" "$DIR/app.py" > "$DIR/lamp-remote.log" 2>&1 &
 APP_PID=$!
 for _ in $(seq 1 50); do
   if [ -f "$DIR/lamp-remote.pid" ] && kill -0 "$(cat "$DIR/lamp-remote.pid")" 2>/dev/null; then
-    echo "Lamp Remote started (PID $(cat "$DIR/lamp-remote.pid")) - UI per config.local.yaml (ui.host/ui.port, default http://127.0.0.1:8080), log: lamp-remote.log"
+    URL="$(cat "$DIR/lamp-remote.url" 2>/dev/null || echo 'http://127.0.0.1:8080')"
+    echo "Lamp Remote started (PID $(cat "$DIR/lamp-remote.pid"))"
+    echo "Open in the browser: $URL"
+    echo "Log: $DIR/lamp-remote.log"
     exit 0
   fi
   if ! kill -0 "$APP_PID" 2>/dev/null; then
-    echo "Error: Lamp Remote exited during startup - see lamp-remote.log"
+    echo "Error: Lamp Remote exited during startup - see $DIR/lamp-remote.log"
     exit 1
   fi
   sleep 0.1
 done
-echo "Lamp Remote is starting (PID $APP_PID) - UI per config.local.yaml (default http://127.0.0.1:8080), log: lamp-remote.log"
+URL="$(cat "$DIR/lamp-remote.url" 2>/dev/null || echo 'http://127.0.0.1:8080')"
+echo "Lamp Remote is starting (PID $APP_PID) - open in the browser: $URL"
+echo "Log: $DIR/lamp-remote.log"

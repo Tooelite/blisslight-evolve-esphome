@@ -332,6 +332,8 @@ def test_single_instance():
                         and (tmp / "lamp-remote.lock").exists()), "app did not write pid/lock files"
         pid1 = int((tmp / "lamp-remote.pid").read_text().strip())
         assert pid1 == p1.pid, (pid1, p1.pid)
+        # the app also writes the UI URL for start.sh to print
+        assert (tmp / "lamp-remote.url").read_text().strip() == "http://127.0.0.1:18080"
         p2 = subprocess.run([sys.executable, "app.py"], cwd=tmp, env=env,
                             capture_output=True, text=True, timeout=15)
         assert p2.returncode != 0, "second instance was not refused: %r" % p2
@@ -418,6 +420,48 @@ def test_start_without_config():
     print("test_start_without_config OK  (start.sh ignores a missing config.local.yaml)")
 
 
+def test_start_prints_url():
+    """Full start.sh run with a fake python3 (no real interpreter needed): on
+    success start.sh must print the UI URL that the app wrote to lamp-remote.url,
+    so the user knows what to open (clickable in most terminals)."""
+    tmp = Path(tempfile.mkdtemp())
+    for f in ("start.sh", "fetch-vendor.sh", "vendor.lock", "requirements.txt", "app.py"):
+        shutil.copy(APP_SRC.parent / f, tmp / f)
+    bin_dir = tmp / "bin"
+    bin_dir.mkdir()
+    for tool in ("bash", "dirname", "flock", "nohup", "seq", "sleep", "cat", "rm"):
+        os.symlink(shutil.which(tool), bin_dir / tool)
+    fake_py = bin_dir / "python3"
+    fake_py.write_text(
+        "#!/usr/bin/env bash\n"
+        "case \"${1:-}\" in *app.py)\n"
+        "  printf '%s\\n' $$ > lamp-remote.pid\n"
+        "  echo 'http://127.0.0.1:8080' > lamp-remote.url\n"
+        "  exec sleep 60;;\n"
+        "esac\n"
+        "if [ \"${1:-}\" = \"-m\" ] && [ \"${2:-}\" = \"venv\" ]; then exit 1; fi\n"
+        "exit 0\n",
+        encoding="utf-8")
+    fake_py.chmod(0o755)
+    env = {"PATH": str(bin_dir)}
+    p = subprocess.run(["bash", "start.sh"], cwd=tmp, env=env,
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    out = p.stdout + p.stderr
+    pid = None
+    try:
+        assert p.returncode == 0, out
+        assert "Open in the browser: http://127.0.0.1:8080" in out, out
+        assert (tmp / "lamp-remote.url").read_text().strip() == "http://127.0.0.1:8080"
+        pid = int((tmp / "lamp-remote.pid").read_text().strip())
+    finally:
+        if pid is not None:
+            try:
+                os.kill(pid, 15)
+            except OSError:
+                pass
+    print("test_start_prints_url OK  (start.sh prints the UI URL from lamp-remote.url)")
+
+
 def main():
     sys.modules["flask"] = fake_flask
     sys.modules["yaml"] = fake_yaml
@@ -428,7 +472,8 @@ def main():
     test_single_instance()
     test_setup_form()
     test_start_without_config()
-    print("SMOKE TEST OK - all 6 tests passed")
+    test_start_prints_url()
+    print("SMOKE TEST OK - all 7 tests passed")
 
 
 if __name__ == "__main__":
