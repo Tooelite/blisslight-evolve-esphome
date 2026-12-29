@@ -5,6 +5,11 @@ body {
   padding-bottom: 2rem;
 }
 
+/* hide Alpine x-show sections until Alpine is initialized */
+[x-cloak] {
+  display: none !important;
+}
+
 /* event log / raw dumps / device logs */
 .lamp-pre {
   font-size: 0.75rem;

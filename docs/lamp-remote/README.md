@@ -12,11 +12,12 @@ Helper app for a Linux desktop (developed on Debian/XFCE): polls the lamp over t
 - Python 3 on the desktop, packages: `aioesphomeapi`, `flask`, `pyyaml`.
 - Background thread: `APIClient(host, port, noise_psk=api_key)`, `connect()`, `device_info()`, `list_entities()`, `subscribe_states()`; reconnect with backoff.
 - Web server bound to `127.0.0.1` only: `GET /api/state` (snapshot of all entities, UI polls every 500 ms), `POST /api/command` (ESPHome service call, e.g. `light.turn_on` with `brightness`, `fan.set_speed`).
-- Config `config.local.yaml` next to the app (git-ignored, never committed), resolved via `Path(__file__).parent` so the app starts from any working directory. Keys: `lamp.host`, `lamp.port`, `lamp.api_key` (base64, 32 bytes; validated at startup), `ui.host`, `ui.port`, `ui.poll_ms`, `ui.read_only` (default `false`; when `true`, controls are hidden and `POST /api/command` answers 403). Nothing is hardcoded.
+- Config `config.local.yaml` next to the app (git-ignored, never committed), resolved via `Path(__file__).parent` so the app starts from any working directory. Keys: `lamp.host`, `lamp.port`, `lamp.api_key` (base64, 32 bytes; validated at startup), `ui.host`, `ui.port`, `ui.poll_ms`, `ui.read_only` (default `false`; when `true`, controls are hidden and `POST /api/command` answers 403). Nothing is hardcoded. The file is optional: on first start (file missing) the web UI shows a one-time setup form (host/port/API key, like the connect screen in the Android app); saving validates the input (rules from `Endpoint.kt`: host syntax, port 1..65535, key = base64 of exactly 32 non-zero bytes), writes `config.local.yaml` with mode 600 via `POST /api/setup` (409 once the file exists) and connects immediately. `GET /api/state` exposes `setup_required` and the target host/port, never the key.
 
 ## Security
 
-- The API key lives only in the local, git-ignored config file; it is never logged.
+- The API key lives only in the local, git-ignored `config.local.yaml`, written with mode 600; it is never logged and never sent to the UI (`/api/state` carries only host/port).
+- On the laptop, file permissions are the at-rest protection for the key; the Android Keystore/AES-GCM encryption of `DeviceStore` is deliberately NOT transferred 1:1 to the web app (no keystore on a desktop browser app; mode 600 + git-ignore is the sensible adaptation here).
 - The web UI binds to `127.0.0.1` only (configurable, default local); no access from the network.
 - No credentials in logs or in the repo.
 
@@ -31,7 +32,7 @@ Helper app for a Linux desktop (developed on Debian/XFCE): polls the lamp over t
 | Features | active remote control: live view plus switching (light/laser/motor/switches, brightness, speed) |
 | API access | ESPHome Native API, TCP 6053, 32-byte key as `noise_psk` |
 | Network | web UI binds `127.0.0.1` only, no external access |
-| Config | YAML file (`config.local.yaml`) next to the app, git-ignored; nothing hardcoded |
+| Config | YAML file (`config.local.yaml`) next to the app, git-ignored, mode 600; optional - on first start a setup form in the web UI creates it; nothing hardcoded |
 | Portability | app runs from any working directory (config path resolved relative to the app) |
 | Desktop starter/icons | later, deliberately not part of the concept yet |
 
@@ -57,6 +58,7 @@ Source: [Tooelite/blisslight-evolve-esphome-android](https://github.com/Tooelite
 ### Deliberately not adopted
 
 - mDNS discovery, scenes, timers, demo mode, identity flow with "forget device" - Lamp Remote has a fixed host + key from the config.
+- `DeviceStore`'s Android-Keystore/AES-GCM encryption of the stored key - not transferable 1:1 to a desktop web app; on the laptop the key sits in a git-ignored file with mode 600 instead.
 - FLAG_SECURE equivalent (Android screenshot protection) - not meaningful in a local browser.
 
 ## Scope / non-goals
@@ -66,9 +68,9 @@ Source: [Tooelite/blisslight-evolve-esphome-android](https://github.com/Tooelite
 
 ## Code
 
-Setup and usage are documented in the tool's own README: [`tools/lamp-remote/README.md`](../../tools/lamp-remote/README.md) (prerequisites, first-time setup, config, start/stop, troubleshooting, smoke test).
+Setup and usage are documented in the tool's own README: [`tools/lamp-remote/README.md`](../../tools/lamp-remote/README.md) (prerequisites, first-time setup incl. the setup form in the UI, config, start/stop, troubleshooting, smoke test).
 
-The implementation lives in [`tools/lamp-remote/`](../../tools/lamp-remote/) in this repo: `app.py` (Flask + `aioesphomeapi`; background thread polls the ESPHome Native API with reconnect backoff and keepalive; no HTML in the Python code), `templates/index.html` + `static/app.js` (UI: Bulma 1.0.4 dark theme + Alpine.js 3, one reactive state object the markup binds to, mirroring LampViewModel/LampUiState in the Android app; vendor files pinned+sha256-verified in `vendor.lock`, fetched by `fetch-vendor.sh` so the runtime is fully offline), `start.sh`/`stop.sh` (`start.sh` also performs the setup portably: prefers app-local `.venv/bin/python`, else detects `python3`/`python`, creates or reuses `.venv`, installs `requirements.txt`, fetches vendor files, checks the config), `requirements.txt`, and its own README with first-time setup and usage. Single instance: `start.sh` guards with `flock` + pid file, `app.py` itself holds an exclusive lock on `lamp-remote.lock` and writes `lamp-remote.pid`. Config only local in `config.local.yaml` (excluded via `tools/lamp-remote/.gitignore`), nothing hardcoded; the app is portable and starts from any directory.
+The implementation lives in [`tools/lamp-remote/`](../../tools/lamp-remote/) in this repo: `app.py` (Flask + `aioesphomeapi`; background thread polls the ESPHome Native API with reconnect backoff and keepalive; no HTML in the Python code; `POST /api/setup` handles the first-run setup form and writes `config.local.yaml` mode 600), `templates/index.html` + `static/app.js` (UI: Bulma 1.0.4 dark theme + Alpine.js 3, one reactive state object the markup binds to, mirroring LampViewModel/LampUiState in the Android app; includes the first-run setup form, shown only while `config.local.yaml` is missing; vendor files pinned+sha256-verified in `vendor.lock`, fetched by `fetch-vendor.sh` so the runtime is fully offline), `start.sh`/`stop.sh` (`start.sh` also performs the setup portably: prefers app-local `.venv/bin/python`, else detects `python3`/`python`, creates or reuses `.venv`, installs `requirements.txt`, fetches vendor files; a missing config is only noted, the setup form appears in the UI), `requirements.txt`, and its own README with first-time setup and usage. Single instance: `start.sh` guards with `flock` + pid file, `app.py` itself holds an exclusive lock on `lamp-remote.lock` and writes `lamp-remote.pid`. Config only local in `config.local.yaml` (excluded via `tools/lamp-remote/.gitignore`), nothing hardcoded; the app is portable and starts from any directory.
 
 ## Open points / outlook
 

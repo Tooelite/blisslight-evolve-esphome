@@ -11,6 +11,12 @@ process must refuse to start) and the UI split (templates/index.html rendered
 with the config injected, controls in static/app.js).
 
 Run from tools/lamp-remote/:  python3 test_smoke.py
+
+Covers also the first-run setup form: without config.local.yaml the app starts
+"unconfigured", POST /api/setup validates (host/port/key like Endpoint.kt in the
+Android app), writes config.local.yaml with mode 600, refuses a second save
+(409) and connects; the key is never part of /api/state. Also checks that
+start.sh no longer aborts when config.local.yaml is missing.
 """
 
 import base64
@@ -92,15 +98,28 @@ fake_flask.render_template = _fake_render_template
 fake_flask.TEMPLATE_DIR = None
 
 fake_yaml = types.ModuleType("yaml")
-fake_yaml.safe_load = json.loads  # the test config is written as JSON, which is valid YAML
+
+
+def _fake_safe_load(text):
+    # the test config is written as JSON (valid YAML); the setup form writes
+    # comment lines + yaml.safe_dump, which the stub renders as JSON too
+    stripped = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+    return json.loads(stripped)
+
+
+fake_yaml.safe_load = _fake_safe_load
+fake_yaml.safe_dump = lambda obj, **kw: json.dumps(obj, indent=1)
 
 
 class _FakeAPIClient:
     """Working fake lamp: connect succeeds, three entities, services recorded."""
 
+    instances = []   # every APIClient created, to check host/port/psk afterwards
+
     def __init__(self, host, port, password=None, noise_psk=None):
         self.host, self.port, self.noise_psk = host, port, noise_psk
         self.services = []
+        _FakeAPIClient.instances.append(self)
 
     async def connect(self):
         return None
@@ -152,17 +171,19 @@ fake_aio.APIClient = _FakeAPIClient
 _counter = [0]
 
 
-def load_app(ui_cfg, client_cls):
+def load_app(ui_cfg, client_cls, with_config=True):
     """Load app.py fresh into a temp dir (with templates/ and static/ copied
-    alongside, as in the real repo) with the given ui config and fake client."""
+    alongside, as in the real repo) with the given ui config and fake client.
+    with_config=False simulates the first start (no config.local.yaml)."""
     tmp = Path(tempfile.mkdtemp())
     shutil.copy(APP_SRC, tmp / "app.py")
     shutil.copytree(APP_SRC.parent / "templates", tmp / "templates")
     shutil.copytree(APP_SRC.parent / "static", tmp / "static")
     fake_flask.TEMPLATE_DIR = tmp / "templates"
-    key = base64.b64encode(b"\x01" * 32).decode()
-    cfg = {"lamp": {"host": "192.0.2.1", "port": 6053, "api_key": key}, "ui": ui_cfg}
-    (tmp / "config.local.yaml").write_text(json.dumps(cfg), encoding="utf-8")
+    if with_config:
+        key = base64.b64encode(b"\x01" * 32).decode()
+        cfg = {"lamp": {"host": "192.0.2.1", "port": 6053, "api_key": key}, "ui": ui_cfg}
+        (tmp / "config.local.yaml").write_text(json.dumps(cfg), encoding="utf-8")
     fake_aio.APIClient = client_cls
     _counter[0] += 1
     name = f"lamp_remote_app_{_counter[0]}"
@@ -191,8 +212,13 @@ def test_basic():
     assert app.READ_ONLY is False
 
     state = app.api_state()
-    for k in ("conn", "device", "entities", "last_command", "logs", "events", "last_update"):
+    for k in ("conn", "device", "entities", "last_command", "logs", "events", "last_update",
+              "setup_required", "target"):
         assert k in state, f"missing key in /api/state: {k}"
+    assert state["setup_required"] is False, "config exists, setup form must not be offered"
+    assert state["target"] == {"host": "192.0.2.1", "port": 6053}, state["target"]
+    assert "api_key" not in state and "api_key" not in json.dumps(state), \
+        "the API key must never be exposed via /api/state"
     ents = state["entities"]
     groups = {e["object_id"]: e["group"] for e in ents.values()}
     assert groups == {"rgbw_light": "nebula", "star_button": "button", "motor": "motor"}, groups
@@ -317,6 +343,81 @@ def test_single_instance():
     print("test_single_instance OK  (second start refused with lock message, pid file written by the app)")
 
 
+def test_setup_form():
+    """First start without config.local.yaml: app starts 'unconfigured', the
+    setup endpoint validates and saves (mode 600), then connects; a second
+    save is refused with 409; commands are refused with 409 while unconfigured."""
+    _FakeAPIClient.instances.clear()
+    app, tmp = load_app({"host": "127.0.0.1", "port": 8080, "poll_ms": 500},
+                        _FakeAPIClient, with_config=False)
+    assert not (tmp / "config.local.yaml").exists()
+    assert wait_for(lambda: app._conn["status"] == "unconfigured"), app._conn
+    state = app.api_state()
+    assert state["setup_required"] is True and state["target"]["host"] == "", state
+
+    # commands are refused while unconfigured
+    _FakeRequest._json = {"entity_id": "light.rgbw_light", "service": "light.turn_on", "data": {}}
+    out = app.api_command()
+    assert isinstance(out, tuple) and out[1] == 409, out
+
+    # invalid input is rejected and writes nothing
+    good_key = base64.b64encode(b"\x02" * 32).decode()
+    for bad in ({"host": "", "port": 6053, "api_key": good_key},
+                {"host": "192.0.2.10", "port": 0, "api_key": good_key},
+                {"host": "192.0.2.10", "port": 6053, "api_key": "tooshort"},
+                {"host": "bad host!", "port": 6053, "api_key": good_key},
+                {"host": "192.0.2.10", "port": 6053, "api_key": base64.b64encode(b"\x00" * 32).decode()}):
+        _FakeRequest._json = bad
+        out = app.api_setup()
+        assert isinstance(out, tuple) and out[1] == 400, (bad, out)
+        assert not (tmp / "config.local.yaml").exists(), "invalid input must not write the config"
+
+    # valid save: file written (mode 600, contains host + key), app connects
+    _FakeRequest._json = {"host": "  192.0.2.10. ", "port": "6053", "api_key": good_key}
+    out = app.api_setup()
+    assert out == {"ok": True, "host": "192.0.2.10", "port": 6053}, out
+    cfg_path = tmp / "config.local.yaml"
+    assert cfg_path.exists()
+    assert (cfg_path.stat().st_mode & 0o777) == 0o600, oct(cfg_path.stat().st_mode)
+    text = cfg_path.read_text(encoding="utf-8")
+    assert "192.0.2.10" in text and good_key in text, "config must contain host and key"
+    assert wait_for(lambda: app._conn["status"] == "connected"), app._conn
+    assert _FakeAPIClient.instances[-1].host == "192.0.2.10"
+    assert _FakeAPIClient.instances[-1].noise_psk == good_key
+
+    # after the save the form is gone and a second save is refused
+    state = app.api_state()
+    assert state["setup_required"] is False
+    assert "api_key" not in json.dumps(state)
+    _FakeRequest._json = {"host": "192.0.2.11", "port": 6053, "api_key": good_key}
+    out = app.api_setup()
+    assert isinstance(out, tuple) and out[1] == 409, out
+    print("test_setup_form OK  (unconfigured start, 400 on invalid input, save mode 600, "
+          "connect after save, 409 on second save)")
+
+
+def test_start_without_config():
+    """start.sh must NOT abort when config.local.yaml is missing (the setup form
+    appears in the UI instead); it proceeds to python detection. Run start.sh
+    with a minimal PATH (no python3/python) so it stops right at detection."""
+    tmp = Path(tempfile.mkdtemp())
+    shutil.copy(APP_SRC.parent / "start.sh", tmp / "start.sh")
+    bin_dir = tmp / "bin"
+    bin_dir.mkdir()
+    for tool in ("bash", "dirname"):
+        os.symlink(shutil.which(tool), bin_dir / tool)
+    env = {"PATH": str(bin_dir)}
+    p = subprocess.run(["bash", "start.sh"], cwd=tmp, env=env,
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+    out = p.stdout + p.stderr
+    assert p.returncode != 0, out
+    assert "no python interpreter found" in out, out
+    assert "setup form" in out, "missing config must be noted, not fatal: %r" % out
+    assert "config.local.yaml not found" not in out, out
+    assert not (tmp / "config.local.yaml").exists()
+    print("test_start_without_config OK  (start.sh proceeds without config.local.yaml)")
+
+
 def main():
     sys.modules["flask"] = fake_flask
     sys.modules["yaml"] = fake_yaml
@@ -325,7 +426,9 @@ def main():
     test_read_only()
     test_backoff()
     test_single_instance()
-    print("SMOKE TEST OK - all 4 tests passed")
+    test_setup_form()
+    test_start_without_config()
+    print("SMOKE TEST OK - all 6 tests passed")
 
 
 if __name__ == "__main__":

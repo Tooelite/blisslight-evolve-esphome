@@ -4,7 +4,9 @@
 // (here in x-data, there LampViewModel/LampUiState) that the markup binds to
 // declaratively. The Python backend owns the lamp connection (EspHomeLink /
 // EspHomeSession analog: api_loop in app.py) and exposes JSON:
-//   GET  /api/state    snapshot: conn, device, entities, last_command, events, logs
+//   GET  /api/state    snapshot: conn, device, entities, last_command, events, logs,
+//                      setup_required (first start), target host/port (never the key)
+//   POST /api/setup    first-run setup form, only while config.local.yaml is missing
 //   POST /api/command  service call, result shown as command feedback
 
 function lampRemote() {
@@ -34,6 +36,12 @@ function lampRemote() {
     eventsText: '',
     logsText: '',
 
+    // first-run setup form (shown only while config.local.yaml does not exist)
+    setupRequired: false,
+    setup: { host: '', port: 6053, apiKey: '' },
+    setupBusy: false,
+    setupError: '',
+
     // Alpine calls init() automatically once the component is mounted
     init() {
       this.refresh();
@@ -51,6 +59,7 @@ function lampRemote() {
         this.lastUpdate = d.last_update || '-';
         this.events = d.events || [];
         this.logs = d.logs || [];
+        this.setupRequired = d.setup_required === true;
         this.rawText = JSON.stringify(d, null, 1);
         this.eventsText = this.events.slice().reverse()
           .map((ev) => `${ev.ts}  ${ev.name || ev.entity_id}: ${ev.from} -> ${ev.to}`)
@@ -82,13 +91,14 @@ function lampRemote() {
       const c = this.conn;
       if (c.status === 'connected') return '● connected';
       if (c.status === 'connecting') return '● connecting…';
+      if (c.status === 'unconfigured') return '○ not configured (setup below)';
       const inS = (c.next_retry_in === null || c.next_retry_in === undefined) ? '-' : c.next_retry_in;
       return `○ reconnect in ${inS} s (${c.detail || ''})`;
     },
     get connTagClass() {
       const c = this.conn;
       if (c.status === 'connected') return 'is-success';
-      if (c.status === 'connecting') return 'is-warning';
+      if (c.status === 'connecting' || c.status === 'unconfigured') return 'is-warning';
       return 'is-danger';
     },
     get deviceText() {
@@ -122,6 +132,36 @@ function lampRemote() {
     // (the Android app uses the same object ids in LampEntities)
     entityId(e) {
       return e.object_id ? `${e.type}.${e.object_id}` : String(e.key);
+    },
+
+    // first-run setup: POST host/port/api_key; the backend validates, writes
+    // config.local.yaml (mode 600) and connects. Only allowed while the file
+    // does not exist yet, so this form disappears after a successful save.
+    async saveSetup() {
+      this.setupBusy = true;
+      this.setupError = '';
+      try {
+        const r = await fetch('/api/setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            host: this.setup.host,
+            port: Number(this.setup.port) || 6053,
+            api_key: this.setup.apiKey,
+          }),
+        });
+        const d = await r.json();
+        if (!r.ok) {
+          this.setupError = d.error || ('HTTP ' + r.status);
+        } else {
+          this.setupRequired = false;
+          this.setup.apiKey = '';   // do not keep the key in the form
+        }
+      } catch (err) {
+        this.setupError = String(err);
+      }
+      this.setupBusy = false;
+      await this.refresh();
     },
 
     // POST a service call, then refresh so the result is visible immediately

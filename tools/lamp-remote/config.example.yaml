@@ -1,5 +1,8 @@
-# Lamp Remote - example config.
-# Copy to config.local.yaml next to app.py and fill in the real values.
+# Lamp Remote - example config (optional).
+# If config.local.yaml does NOT exist, the web UI shows a setup form on first
+# start and creates config.local.yaml itself (mode 600). To preconfigure
+# manually instead, copy this file:
+#   cp config.example.yaml config.local.yaml
 # config.local.yaml is git-ignored and never committed.
 lamp:
   host: 192.168.x.x          # IP of the lamp on the WLAN

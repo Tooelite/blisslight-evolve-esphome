@@ -23,6 +23,40 @@
   <p class="subtitle is-6 mt-1" x-text="deviceText"></p>
   <p class="is-size-7 min-feedback" :class="feedbackClass" x-text="feedbackText"></p>
 
+  <!-- first-run setup: shown only while config.local.yaml does not exist yet.
+       Saving creates config.local.yaml (mode 600, git-ignored) and connects. -->
+  <section class="mt-4" x-show="setupRequired" x-cloak>
+    <div class="card">
+      <div class="card-content">
+        <h2 class="title is-5">Setup: connect to the lamp</h2>
+        <p class="is-size-7 mb-3">
+          No <code>config.local.yaml</code> yet. Enter the lamp address and the API key
+          (<code>api.encryption.key</code> from the lamp's ESPHome YAML, 32 bytes base64).
+          Saving creates <code>config.local.yaml</code> (mode 600, git-ignored) and connects.
+        </p>
+        <div class="field">
+          <label class="label is-size-7">Lamp host</label>
+          <div class="control"><input class="input" type="text" x-model="setup.host" placeholder="192.168.x.x"></div>
+        </div>
+        <div class="field">
+          <label class="label is-size-7">Port (ESPHome Native API, TCP)</label>
+          <div class="control"><input class="input" type="number" min="1" max="65535" x-model="setup.port" placeholder="6053"></div>
+        </div>
+        <div class="field">
+          <label class="label is-size-7">API key (base64, 32 bytes)</label>
+          <div class="control"><input class="input" type="password" x-model="setup.apiKey" autocomplete="off" placeholder="api.encryption.key"></div>
+        </div>
+        <div class="field">
+          <div class="control">
+            <button class="button is-primary" :disabled="setupBusy" @click="saveSetup"
+                    x-text="setupBusy ? 'Saving…' : 'Save and connect'"></button>
+          </div>
+        </div>
+        <p class="is-size-7 has-text-danger" x-text="setupError"></p>
+      </div>
+    </div>
+  </section>
+
   <!-- entity cards, grouped by function (same grouping as the Android app) -->
   <template x-for="g in groups" :key="g.key">
     <section class="mt-4">

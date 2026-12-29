@@ -16,13 +16,12 @@ Concept and decisions: [docs/lamp-remote/README.md](../../docs/lamp-remote/READM
 git clone https://github.com/Tooelite/blisslight-evolve-esphome.git
 cd blisslight-evolve-esphome/tools/lamp-remote
 chmod +x start.sh stop.sh fetch-vendor.sh   # only needed if the exec bit was lost (e.g. zip download)
-cp config.example.yaml config.local.yaml    # then fill in lamp.host and lamp.api_key (see below)
 ./start.sh                                 # detects python, installs packages, fetches vendor files, starts
 ```
 
-`start.sh` performs the whole setup itself, portably (no fixed paths, works from any working directory): it prefers an app-local `.venv/bin/python`, otherwise detects `python3`/`python` on the PATH and creates `.venv` with that interpreter (fallback if `python3-venv` is missing: `pip install --user`), installs `requirements.txt`, downloads the pinned frontend vendor files (Bulma CSS + Alpine.js) into `static/vendor/` via `fetch-vendor.sh` (sha256-verified against `vendor.lock`, network only needed when missing), and verifies that all packages are importable. It also checks that `config.local.yaml` exists before starting.
+Then open `http://127.0.0.1:8080`. On first start (no `config.local.yaml` yet) the UI shows a **setup form** (like the connect screen in the Android app): lamp host, port and API key. "Save and connect" validates the input (host syntax, port 1..65535, key = base64 of exactly 32 bytes, mirroring `Endpoint.kt` in the Android app), writes `config.local.yaml` with mode 600 (git-ignored, never lands in the repo) and connects immediately. The form is only offered while `config.local.yaml` does not exist; deleting the file brings it back. The API key is never sent back to the UI (`/api/state` exposes only the target host/port).
 
-Create the config: copy `config.example.yaml` to `config.local.yaml` next to `app.py` (git-ignored, never lands in the repo) and fill in the real values:
+Manual alternative instead of the setup form: `cp config.example.yaml config.local.yaml` and fill in the values:
 
 ```yaml
 lamp:
@@ -35,6 +34,8 @@ ui:
   poll_ms: 500               # UI poll interval in ms
   read_only: false           # true = display only, commands rejected with 403
 ```
+
+`start.sh` performs the whole setup itself, portably (no fixed paths, works from any working directory): it prefers an app-local `.venv/bin/python`, otherwise detects `python3`/`python` on the PATH and creates `.venv` with that interpreter (fallback if `python3-venv` is missing: `pip install --user`), installs `requirements.txt`, downloads the pinned frontend vendor files (Bulma CSS + Alpine.js) into `static/vendor/` via `fetch-vendor.sh` (sha256-verified against `vendor.lock`, network only needed when missing), and verifies that all packages are importable. A missing `config.local.yaml` is not an error anymore - `start.sh` only prints a note and the setup form appears in the UI; a present but invalid config aborts the app at startup with a clear message in `lamp-remote.log`.
 
 ## Start / Stop
 
@@ -49,11 +50,13 @@ Single instance: `start.sh` guards the start with `flock` on `lamp-remote.lock` 
 
 If `pip install -r requirements.txt` fails (e.g. no network), `start.sh` aborts with a clear error before anything is started. The preflight then verifies that all packages are importable with the chosen interpreter and lists the missing ones if not; the app never starts half-installed.
 
-The app starts only with a valid `config.local.yaml` and otherwise aborts with a clear error message (see `lamp-remote.log`). Nothing is hardcoded; the app is portable and starts from any working directory.
+The app starts with or without `config.local.yaml`: without it, the UI shows the setup form and the connection status stays "not configured" until the form is saved. A present but invalid config aborts the app at startup with a clear error message (see `lamp-remote.log`). Nothing is hardcoded; the app is portable and starts from any working directory.
 
 ## Troubleshooting
 
 - `start.sh` aborts with an error: read the console output and `lamp-remote.log` (same directory) - config errors, pip failures and vendor hash mismatches are reported there.
+- Setup form does not disappear / cannot save: `/api/setup` answers 409 once `config.local.yaml` exists - edit the file manually and restart (`./stop.sh && ./start.sh`); delete the file to get the setup form back.
+- UI shows "not configured": no `config.local.yaml` yet - fill in the setup form (lamp host + API key).
 - UI shows "reconnect in N s": the laptop cannot reach the lamp. Check `lamp.host`/`lamp.port`/`lamp.api_key` in `config.local.yaml` and `ping <lamp-ip>`; the UI shows the current reconnect backoff (1 s doubling up to 16 s, like the Android app).
 - Update: `git pull` in the repo. Vendor files are cached in `static/vendor/` and only re-downloaded when missing or changed; `.venv` and installed packages are reused.
 - The app is safe to stop and start repeatedly: `./stop.sh`, then `./start.sh`.
@@ -70,4 +73,4 @@ The UI shows all entities grouped by function (button first), each card with its
 python3 test_smoke.py
 ```
 
-Runs without third-party packages (flask/yaml/aioesphomeapi are stubbed): verifies config loading, entity grouping, the server-side event log, the rendered index page (config injected, vendor assets referenced), the command endpoint, the read-only mode (403), the reconnect backoff (1 s -> 2 s -> 4 s ...), and the single-instance lock (a second app.py process is refused).
+Runs without third-party packages (flask/yaml/aioesphomeapi are stubbed): verifies config loading, entity grouping, the server-side event log, the rendered index page (config injected, vendor assets referenced), the command endpoint, the read-only mode (403), the reconnect backoff (1 s -> 2 s -> 4 s ...), the single-instance lock (a second app.py process is refused), the first-run setup form (unconfigured start, `/api/setup` validation + save as mode 600 + 409 afterwards, connect after save, key never exposed in `/api/state`), and that `start.sh` no longer aborts when `config.local.yaml` is missing.
