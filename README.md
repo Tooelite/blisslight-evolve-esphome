@@ -24,38 +24,6 @@ An independent ESPHome firmware project for local control of star projectors.
 
 <img src="images/star-projectors-banner.jpg" alt="BlissLights Sky Lite Evolve and Nigecue SK20 projecting a starfield" width="680">
 
-## Zuletzt bestätigte Firmware für den BlissLights Evolve
-
-Die zuletzt nachweislich funktionierende Firmware ist **v0.3-dev** vom **16.11.2026**.
-
-| Komponente | Version |
-|---|---|
-| YAML | `galaxy-evolve-v0.3-dev.yaml` |
-| ESPHome | `2026.12.0-dev` |
-| ESPHome-Commit | `602cbff184c105be128a01f8d61994407988a914` |
-| LibreTiny | `1.14.0` |
-| Beken BDK | `3.0.78` |
-| Image | `firmware.uf2` |
-
-**Entscheidend für die WLAN-Funktion war `wifi.hidden: true`.**
-
-Am realen Projektor wurden der erfolgreiche Flash mit Datenverifikation, die WLAN-Verbindung und die verschlüsselte ESPHome-API bestätigt. Eine vollständige Funktionsabnahme aller Hardwarekomponenten steht noch aus.
-
-[Nachweis im Firmware-Repository](docs/evolve/troubleshooting.md#confirmed-evolve-wi-fi-fix-wifihidden-true)
-
-## Recovery-Roadmap für den Evolve
-
-**Status OFFEN · 29.12.2026** — Keine Projektion, keine Anzeige am Kabeltaster, keine Anmeldung an der FRITZ!Box und kein sichtbares Ersatz-WLAN `Galaxy-Evolve`. Ein Softbrick ist möglich. Der Zusammenhang mit einem Update und die aktuell installierte Version sind ungeklärt.
-
-- [ ] **Versorgung und Reset prüfen.** Vor dem Öffnen und Umstecken die Stromversorgung trennen. Den [Laser elektrisch abstecken](docs/evolve/flash.md#disconnect-the-laser), bevor das geöffnete Gerät eingeschaltet wird. Originalnetzteil verwenden, keine Versorgung vom FT232 einspeisen. Am CBU 3V3 und CEN gegen GND beim Einschalten prüfen. Bei instabiler Versorgung oder dauerhaft niedrigem CEN zuerst den Versorgungs- bzw. Resetpfad untersuchen.
-- [ ] **Bootloader über UART1 abfragen.** Mit dem [FT232 und ltchiptool](docs/evolve/wiring.md#chip-identification-requires-download-mode) Chipkennung und Flashgröße ohne Schreibzugriff ermitteln. Bei ausbleibender Antwort Port, 3,3-V-Logikpegel, Masse, TX/RX und CEN prüfen. Fehlende UART2-Ausgaben sind bei deaktiviertem Logger kein Beleg für einen Defekt.
-- [ ] **Fehlerzustand vor jedem Schreibversuch sichern.** Den [gesamten Flash](docs/evolve/flash.md#back-up-the-complete-flash) auslesen, 2.097.152 Byte und SHA-256 prüfen und den Dump privat aufbewahren. Bei [CRC-Fehler an Adresse null](docs/evolve/flash.md#crc-failure-at-address-zero) die Teilsicherung kennzeichnen und vor dem Schreiben anhalten.
-- [ ] **Anwendung vergleichen und Wiederherstellung entscheiden.** Den App-Bereich mit den entsprechenden Nutzdaten der privaten Referenz-UF2 von v0.3-dev vergleichen. Falls eine Wiederherstellung der Anwendung nötig ist, das passende [Evolve-UF2 prüfen und mit Verifikation flashen](docs/evolve/flash.md#check-the-exact-image).
-- [ ] **Optionaler Rückweg über die Originalfirmware.** Falls die direkte ESPHome-Recovery scheitert, nach vollständiger Sicherung das geprüfte Original-Backup des eigenen Geräts bevorzugen. Das [Referenzarchiv](firmware/recovery/README.md) stammt von einem anderen Evolve. Vor seiner Verwendung die Hardwarekompatibilität klären. Ein [vollständiger Restore](docs/evolve/recovery.md) überschreibt den Bootloader und gerätespezifische Daten einschließlich möglicher Kalibrierwerte.
-  - Originalfirmware schreiben und vor dem ersten Start durch vollständiges Rücklesen mit dem Originalimage vergleichen. Nach einem Kaltstart die lokale Funktion anhand von Taster und RGBW prüfen. Eine Cloud-Anmeldung ist dafür nicht erforderlich.
-  - Erst bei erfolgreichem Vergleich und bestätigtem Start [ESPHome v0.3-dev als UF2 über UART1 installieren](docs/evolve/flash.md#flash-sequence). Keine Rohimage-Offsets auf die UF2 anwenden. Bei Fehlern anhalten und den Befund sichern.
-- [ ] **Wiederanlauf bestätigen.** Nach einem Kaltstart die aktuelle WLAN-Anmeldung und die Firmwareversion über die verschlüsselte ESPHome-API prüfen. Taster und Projektion bei geschlossenem Gerät testen. Messergebnisse und verbleibende Fehler dokumentieren, bevor der Vorgang geschlossen wird.
-
 ## Get started
 
 The steps below are for the **BlissLights Sky Lite Evolve**. The firmware lets you control the RGBW nebula, laser and rotation over your local network using Home Assistant.
@@ -71,8 +39,6 @@ The steps below are for the **BlissLights Sky Lite Evolve**. The firmware lets y
 Already running ESPHome? See how to build, upload and verify an update over Wi-Fi. [OTA update guide](docs/evolve/ota.md)
 
 ## Hardware
-
-[Hardware-Rekonstruktion REV1.6 und USB-C-Taster](docs/evolve/hardware.md) · [KiCad-Teilplan](hardware/evolve/evolve.kicad_sch) · **Offen** — Versorgung, KEY und LED am Gerät messen.
 
 | Function | CBU / BK7231N | Validation status |
 | --- | --- | --- |

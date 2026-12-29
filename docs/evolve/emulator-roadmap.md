@@ -27,7 +27,7 @@ A local rebuild, synthetic API server, boot banner, DHCP lease or live PID does 
 | Bootloader, OTA and YAML | App-only input cannot validate these areas. Composite boot, exact-byte UF2 gate and YAML comparison are not implemented. | Schedule phases 6a, 6c and the full 6b gate after phase 4; the minimum 6b gate is required before any OTA. |
 | Long-duration stability | Only short bounded smokes exist. Long-run instruction accounting and sustained RTOS/ESPHome behavior remain unproven. | After phase 4, run a bounded long-duration test and record duration, instructions, resets/errors and cleanup. |
 | Radio and physical hardware | Real radio performance and physical behavior are not established by the emulator smoke. | Keep radio and hardware validation separate. |
-| USB-C button YAML | The `star_button` entity ("Star Button", `binary_sensor` GPIO14, `INPUT_PULLDOWN_16`, `inverted: false`) is the current firmware hypothesis; the temporary active-low edit of 2026-12-27 was reverted. The button is non-functional on the lamp as of 2026-12-28. | Run the [USB-C button investigation plan](#usb-c-button-findings-log-and-investigation-plan-2026-12-28). |
+| Cable button | The template reads GPIO14. | Compare the simulated input with the [button configuration](#cable-button-evidence-base). |
 
 Implemented commands:
 
@@ -236,7 +236,7 @@ The existing 2 MiB own-device image is **reconstructed**. Direct verified sector
 | --- | --- |
 | Account for every flash range | The first 510 bytes came from a matching reference. All remaining bytes came from the projector. The complete bootloader matched the verified recovery donor. |
 | Verify the image and preserve provenance | Bootloader frame and RBL checks passed. The private archive was unpacked and verified and includes the image, provenance and region hashes. |
-| Identify the installed application | Private build records and readback establish that both regions written by the recovery UF2 matched the installed bytes. The archived reference YAML names the entity `Star Button` and configures GPIO14 with `INPUT_PULLDOWN_16` and `inverted: false`; the temporary active-low template edit on 2026-12-27 was reverted. |
+| Identify the installed application | Private build records and readback establish that both regions written by the recovery UF2 matched the installed bytes. The archived reference YAML names the entity `Star Button` and configures GPIO14 with `INPUT_PULLDOWN_16` and `inverted: false`. |
 | Identify the failed OTA image | The download area starts with 4 KiB of erased bytes. No complete failed image could be identified in the remaining data. |
 
 The missing complete OTA image is a negative search result; it does not establish which firmware ran before recovery.
@@ -245,63 +245,8 @@ After lamp-function acceptance, use the identified input only for the labeled [b
 
 ### Cable-button evidence base
 
-External same-model reports collected on 2026-12-27 describe the cable button working on GPIO14 under OpenBeken and ESPHome. They are a firmware hypothesis, not validation of this project's cable or PCB.
+The [Elektroda configuration](https://www.elektroda.com/rtvforum/topic3984240.html) and [OpenBeken device entry](https://github.com/OpenBekenIOT/webapp/commit/6e8ab382203a3cbe449f829a518a8ab31ac0e7af) identify GPIO14 as the button input. The [Evolve template](../../firmware/esphome/galaxy-evolve-v0.3-dev.yaml) treats a rising edge as a press and a falling edge as a release.
 
-- [Elektroda build thread](https://www.elektroda.com/rtvforum/topic3984240.html)
-- [OpenBeken device database](https://github.com/OpenBekenIOT/webapp/commit/6e8ab382203a3cbe449f829a518a8ab31ac0e7af)
+For an emulator test, match the application to its [build configuration](#yaml-comparison-acceptance). Start with GPIO14 low and use the click timings from that build. Observe the `Star Button` state and the resulting light commands separately. A short pulse can fall between GPIO samples. An [internal binary sensor](https://esphome.io/components/binary_sensor/) will not appear in the API entity list.
 
-- Unprovenanced web find (2026-12-28, no source URL): a same-model ESPHome configuration found on the web configures the cable button as a `binary_sensor` on `P14` with `INPUT_PULLUP` and `inverted: true`, using a simple `on_press` toggle instead of `on_multi_click`. Only the button block is recorded here. This polarity contradicts the working reference below and matches the reverted 2026-12-27 template edit (`INPUT_PULLUP`, `inverted: true`), which never ran on the projector. The finder additionally reports the remaining (PWM) part of that configuration as already working on the lamp; that is an unverified user statement, not a project measurement. Without provenance the find carries no evidential weight of its own: it is an open hypothesis for step 3 of the [USB-C button YAML validation](#usb-c-button-yaml-validation-open-todo) todo and must not drive pin, pull-up or pull-down changes.
-
-The working reference configures GPIO14 as `INPUT_PULLDOWN_16` with `inverted: false`: the line idles LOW and reads HIGH while pressed. A virtual LOW-to-HIGH transition models that firmware input; HIGH-to-LOW does not match the reference. The pin remains unvalidated on this device.
-
-A simulated press does not establish the physical USB-C power or signal path and does not change the lamp-function exclusion. Verify the entity and its behavior, then check the cable, receptacle, GPIO14 signal path and hardware variant separately. See [USB-C power-cable button](wiring.md#usb-c-power-cable-button-important) and [firmware pin assignments](wiring.md#firmware-pin-assignments).
-
-The cable-button assembly also contains an LED. GPIO15 (`P15`, module pin 21) is an unverified candidate for its drive line; the [Tuya CBU datasheet](https://developer.tuya.com/en/docs/iot/cbu-module-datasheet?id=Ka07pykl5dk4u) documents P15 only as a common GPIO reusable as SPI_CS. Observing configured GPIOs in a stock-application run would not validate the physical LED.
-
-## USB-C button YAML validation (open todo)
-
-Scope: the USB-C power-cable button only. The physical cable path is unmeasured; this todo validates the firmware/YAML side, not the cable.
-
-1. **Check the lamp image for faulty button YAML.** Compare the button block of the flashed image against the archived reference YAML and the repo YAML (`firmware/esphome/galaxy-evolve-v0.3-dev.yaml`: `binary_sensor` `star_button`, `pin.number: GPIO14`, `mode: INPUT_PULLDOWN_16`, `inverted: false`, plus the `on_multi_click` timings). Confirm that no active-low/`inverted` leftover from the reverted 2026-12-27 template edit is present in the image, and that entity name, pin, mode and timings are internally consistent. Use the phase 6c YAML-comparison procedure for the image-side comparison.
-2. **Derive the correct YAML syntax from the CBU documentation.** Cross-check the pin choice and mode against the [Tuya CBU module datasheet](https://developer.tuya.com/en/docs/iot/cbu-module-datasheet?id=Ka07pykl5dk4u) (module pinout: which module pin is GPIO14, what P15 is documented as) instead of assuming the mapping. The correct `pin`/`mode`/`inverted` combination must come from the CBU documentation plus the reference YAML, not from forum shorthand.
-3. **Plausibilize the Elektroda/OpenBeken findings and the unprovenanced web find.** Assess whether the same-model reports (cable button on GPIO14 under OpenBeken and ESPHome, links above, plus the unprovenanced active-low web find) are internally consistent and error-free, and whether they apply to this project's cable, receptacle and PCB variant. Until steps 1 and 2 confirm them, they remain an unverified hypothesis and must not drive pin or pull-up/pull-down changes.
-
-No YAML, pin or pull-up/pull-down change may be made from emulator results or forum findings alone; see [USB-C power-cable button](wiring.md#usb-c-power-cable-button-important).
-
-## USB-C button: findings log and investigation plan (2026-12-28)
-
-Target question: why is the cable button non-functional under ESPHome on this lamp right now, and what is the verified correct configuration?
-
-### Findings log
-
-- **F1 - Three external polarity variants on GPIO14 exist and are mutually inconsistent:** the working reference (`INPUT_PULLDOWN_16`, `inverted: false`, line idles LOW, reads HIGH while pressed), an unprovenanced web find (`INPUT_PULLUP`, `inverted: true`; its PWM pins match the M4GNV5 SK20/WB3S config, so it is likely SK20-derived, not same-model Evolve), and the M4GNV5 SK20 WB3S config (`INPUT_PULLDOWN_16`, `inverted: true`). None is validated on this device.
-- **F2 - CBU datasheet ([pin definition](https://developer.tuya.com/en/docs/iot/cbu-module-datasheet?id=Ka07pykl5dk4u)):** P14 = module pin 1 = IC pin 11, common GPIO reusable as SPI_SCK. P15 = module pin 21 = IC pin 13, common GPIO reusable as SPI_CS. This confirms GPIO14 is a valid, pinned-out pin; it says nothing about what it is connected to on the projector PCB.
-- **F3 - ESPHome on BK72xx/LibreTiny ([GPIO binary sensor](https://esphome.io/components/binary_sensor/gpio/)):** `use_interrupt` defaults to `false` (polling) on LibreTiny platforms, and pull resistors must be set explicitly via the pin mode; without an explicit pull the input floats. The current YAML sets the pull explicitly, so a floating input is not the explanation, but the mode choice remains unverified.
-- **F4 - LibreTiny/Beken docs ([BK72xx platform](https://docs.libretiny.eu/docs/platform/beken-72xx/), [CBU board](https://docs.libretiny.eu/boards/cbu/)):** BK7231N has internal pull resistors (`INPUT_PULLDOWN` etc.); `INPUT_PULLDOWN_16` is a LibreTiny-specific variant whose exact resistor value is not publicly documented. BK7231N has a ROM download mode.
-- **F5 - USB-C side:** The [REV1.6 photos and measurement plan](hardware.md) identify KEY and LED markings by USB-C. The cable pinout, active circuitry and signal levels are still unknown.
-- **F6 - Current symptom:** the cable button is non-functional on the lamp as of 2026-12-28 ([commit 2fe1bfa](https://github.com/Tooelite/blisslight-evolve-esphome/commit/2fe1bfa1b8dfcc7ae79de6e9629de3cdf4c3e8d4)); the reverted 2026-12-27 active-low edit never ran on the projector and does not explain the symptom.
-- **F9 - ESPHome source check (esphome/esphome, dev branch, 2026-12-29):** ESPHome has no special "USB-C cable button" mechanism; a button only works as a plain GPIO level change (button to GND with `INPUT_PULLUP` + `inverted: true`, or to 3.3 V with `INPUT_PULLDOWN` + `inverted: false` - the reference polarity). On bk72xx, `use_interrupt` defaults to `false` (`esphome/components/gpio/binary_sensor/__init__.py`), so the pin is sampled in `loop()` on every main-loop iteration (`gpio_binary_sensor.cpp`) - not on a slow interval - and short presses are caught as long as they outlast one loop iteration; `on_multi_click` works from the published state changes. Power interruption may prevent the firmware from reporting an event. Check the supply and KEY together before inferring a protocol or GPIO.
-- **F8 - YAML is compile-time only (to verify against the flashed image):** any button-config change (pin, mode, `inverted`, entities) requires a rebuilt ESPHome image flashed over UART; the running firmware never changes from YAML alone. OTA is not available until the 6b gate exists (the cause of the reported outage is unconfirmed). Open question: whether the currently flashed image matches the repo YAML button block is unverified - the phase 6c image-vs-YAML comparison is pending and needs the laptop. To verify: run the phase 6c comparison, and for any YAML change build a new image via the build pipeline and flash it over UART with backup and readback (phase E authorization required).
-- **F7 - Causes not yet excluded:** (a) the button does not reach a GPIO at all (cable may switch power or a CC/PD line instead of a CBU input); (b) wrong polarity/mode for this unit; (c) the flashed image contains a wrong button block (not yet compared, todo step 1); (d) pin conflict (GPIO14 is reusable as SPI_SCK); (e) defective cable, receptacle or button path; (f) app-side entity mismatch (button works on the device but is not surfaced in the app).
-
-### Investigation plan (battle plan)
-
-| Phase | Action | Result needed | Authorization |
-| --- | --- | --- | --- |
-| A - Cable measurement | Continuity of every USB-C pin (VBUS, GND, CC1/CC2, D+/D-, SBU, VCONN) with the button pressed and released, cable alone, against a reference USB-C pinout | The exact line(s) the button switches and their logic | Hardware work on the cable only; separate approval |
-| B - PCB trace | With the device open, laser electrically disconnected and original PSU: trace the switched line from the USB-C receptacle to the CBU module pin / IC pin; photograph the path | Whether the line lands on a GPIO (which one), on power, or on a CC/PD controller | Opening the device; separate approval |
-| C - Firmware/YAML validation | Existing todo steps 1-3: compare the flashed image's button block against the archived reference YAML and the repo YAML (phase 6c procedure); derive pin/mode from the CBU datasheet plus the reference; classify the external reports (F1) | A verified image-side button block and a doc-derived pin/mode hypothesis | Repo/emulator work, no device write |
-| D - Emulation | Model the confirmed transition in the emulator once the real signal path is known (LOW-to-HIGH per the reference if a GPIO input is confirmed) | Emulator evidence that the YAML reacts to the real signal | Emulator only |
-| E - Hardware verification | Flash a minimal test build reading the identified pin and watch the state via the API; only after A-C agree | A working button on the lamp | Separate explicit authorization, backup and readback |
-
-**Emulator limit:** the emulator simulates only the CBU chip, never the USB-C power cable. It can validate firmware behavior for an already known signal (phase D), but it can never locate the button signal - only the real lamp with the original cable (phases A/B, and phase E for verification) can show where the button signal is actually measured.
-
-**Gate:** no YAML, pin or pull-up/pull-down change may be made from emulator results or forum findings alone.
-
-### Phase E preparation (proposal, not yet authorized)
-
-Start with [the physical measurements](hardware.md). Compare the measured signal with the existing named Star Button entity if the lamp is reachable. Record the installed build first. A missing event cannot distinguish a missed pulse, a disconnected client, a reset or the wrong input.
-
-Only if a diagnostic build is needed, expose a **named** binary sensor for the measured, electrically safe input. Leave `internal` false for API observation ([ESPHome binary sensor options](https://esphome.io/components/binary_sensor/)). Reuse the existing sensor if it already owns the pin. Do not blanket-enable pull-ups or repurpose UART, PWM or unidentified nets. Choose the mode and polarity from phases A–C.
-
-After backup and the separately approved installation, confirm entity discovery, compare press and release times with the electrical trace and verify the image by readback. The API reports published states. Short pulses can be missed before publication. Phase C can proceed independently when the private image is available.
+Check the [cable and socket](wiring.md#usb-c-power-cable-button-important) on the projector to establish which input changes and whether a press drives it high or low.

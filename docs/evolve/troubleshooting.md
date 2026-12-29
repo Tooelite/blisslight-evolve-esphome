@@ -6,6 +6,16 @@ Identify the ESPHome version used for the installed firmware. The build guide do
 
 For the verified scope and limits of emulator-assisted investigation, see [Emulator-assisted firmware diagnosis](emulator.md). Emulator results do not replace the physical checks in this guide.
 
+## No light or Wi-Fi after power-up
+
+Check the power adapter and cable first. If the projector is missing from the router, look for the `Galaxy-Evolve` fallback network configured in the template. The projector can start with the lights off. An unlit cable indicator alone tells you little about the state of the firmware.
+
+Before powering an open projector, [disconnect the laser](flash.md#disconnect-the-laser). Use the original supply. On [REV1.6](wiring.md#pcb-connections), check `+5V` at the USB-C input and `3V3` at the module against GND during startup. If either supply drops or CEN stays low, check the power and reset circuits before attempting a flash.
+
+With stable power, [identify the chip over UART1](wiring.md#chip-identification-requires-download-mode). This interrupts the application without writing to flash. A response confirms communication with the bootloader. If there is no response, check the port, crossed TX/RX lines, common ground and reset timing. The standard build disables [ESPHome logging](#logging), so UART2 may be silent.
+
+[Back up the full flash](flash.md#back-up-the-complete-flash) before writing. To reinstall ESPHome, use the [verified UF2 for your board](flash.md#check-the-exact-image). Restoring the original firmware first is unnecessary for a normal ESPHome installation.
+
 ## Flash read fails at address zero
 
 Check the last line of the [UART backup](flash.md#uart-backup-procedures) output before deciding whether to retry.
@@ -26,18 +36,18 @@ Check that the FRITZ!Box or other router reports the projector as **currently co
 
 ## Confirmed Evolve Wi-Fi fix: `wifi.hidden: true`
 
-**Keep `wifi.hidden: true` in the Evolve configuration. This is the Wi-Fi fix that produced the confirmed working installation on 16 November 2026**, rather than a setting that is needed only for a router with a hidden SSID.
+**Keep `wifi.hidden: true` even if your router broadcasts its SSID.**
 
 ```yaml
 wifi:
   hidden: true
 ```
 
-This selects ESPHome's direct SSID connection path without the initial scan-based BSSID/channel selection. The scan-based connection attempts had timed out; the SSID-directed path connected successfully. The final firmware using this setting was flashed with data verification, reported currently connected by the FRITZ!Box, and independently identified through an encrypted ESPHome API device-info response for the new build. This confirms a running firmware and API connection, not merely a cached router entry.
+This selects ESPHome's direct SSID connection path without the initial scan-based BSSID/channel selection. On the tested projector, scan-based connections timed out. Connecting directly by SSID worked.
 
-The confirmed reference was official ESPHome `2026.12.0-dev`, commit `602cbff184c105be128a01f8d61994407988a914`, with upstream LibreTiny `1.14.0` and Beken BDK `3.0.78`. Keep this provenance with the fix; an arbitrary newer version is not covered by that historical test. [Reference toolchain](build.md#reference-toolchain)
+On 16 November 2026, the `v0.3-dev` build passed flash verification, joined Wi-Fi and answered an encrypted API device-info request. See the [reference toolchain](build.md#reference-toolchain) for the exact ESPHome revision and SDK versions.
 
-- Use a compatible 2.4 GHz network. **The router can keep broadcasting its SSID**; do not hide the FRITZ!Box network to apply this fix.
+- Use a 2.4 GHz network.
 - Retain the original hardware MAC. No MAC override was required in the confirmed working firmware.
 - The final firmware also disables ESPHome logging. Logger shutdown is not a demonstrated Wi-Fi fix and its CPU/power benefit was not measured.
 - If several access points share the SSID, this mode skips ESPHome's initial scan-based selection of the strongest access point. [ESPHome Wi-Fi option](https://esphome.io/components/wifi/#connecting-to-multiple-networks)

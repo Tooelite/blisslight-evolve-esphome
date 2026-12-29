@@ -35,6 +35,8 @@ ltchiptool flash info bk7231n -d "$PORT"
 
 Confirm **BK7231N** and **2 MiB flash**. Stop if either differs. Keep the same verified `PORT` for the write step.
 
+[Save a complete backup](flash.md#back-up-the-complete-flash) of the target before overwriting it. Keep this file separate from the image you intend to restore. If the read fails, [diagnose the failure](troubleshooting.md#flash-read-fails-at-address-zero) before proceeding.
+
 ## 3. Write the complete raw image
 
 Check the installed tool's syntax with `ltchiptool flash write --help` before proceeding:
@@ -58,10 +60,18 @@ ltchiptool flash write \
 | `-l` | Transfer length | `0x200000` |
 | `-c` | Sector CRC validation | Enabled |
 
-The CRC checks and retries are **not** equivalent to a complete independent flash readback or proof that the device boots correctly.
+Before the first normal boot, [read the full flash](flash.md#back-up-the-complete-flash) into a new file and compare it byte for byte with the raw image you wrote. For the archive above, run the following command with `full_file` set to the new readback file.
+
+```bash
+cmp firmware/recovery/recovery-image.bin "$full_file"
+```
+
+Exit status 0 means the files match. Stop on any difference or read error. The first boot can change stored settings.
 
 ## 4. Verify functionality
 
 Keep the laser disconnected during open-enclosure checks of serial boot, RGBW, motor, local controls and Wi-Fi. Evaluate the laser only with the enclosure closed and the electrical precautions in the flash guide observed. Check operation after a power cycle separately. Original cloud functionality may require services that are unavailable.
 
-For an ESPHome UF2, use [the build instructions](build.md). **Never apply raw full-flash offsets to a UF2 image.**
+## Returning to ESPHome
+
+Once the readback matches and the original firmware starts after a cold power cycle, check the cable button and RGBW output locally. If either fails, investigate before writing again. To switch back, [build the Evolve UF2](build.md) and [install it over UART1](flash.md#flash-sequence). Let ltchiptool read the addresses from the UF2. **Never apply raw full-flash offsets to a UF2 image.** After a cold start, [confirm the running firmware](troubleshooting.md#confirm-the-running-firmware) over the encrypted API.

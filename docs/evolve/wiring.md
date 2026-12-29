@@ -8,11 +8,13 @@ Use the **Evolve UF2, UART pinout and raw recovery image only on matching Evolve
 
 ## USB-C power-cable button (important)
 
-The physical button is located in the **original BlissLights Evolve USB power cable** (user-reported; the cable and its electrical behavior have not yet been measured in this project). This is a different hardware fact from a button directly connected to a CBU GPIO.
+The [original Evolve and Cloud cable](https://blisslights.com/products/evolve-cloud-usb-cord-replacement) has a push button between the USB-A and USB-C plugs. A standard USB cable may power the projector but lacks this control.
 
-Therefore, **GPIO14 is not a verified mapping for this physical cable button**. The earlier `Button = GPIO14` shorthand must be treated as an unverified firmware hypothesis, not as confirmed wiring. It remains open whether the button switches the supply, communicates over USB-C or another signaling path, and how any resulting signal reaches the projector PCB.
+On the [REV1.6 board](#pcb-connections), look for `KEY` and `LED` beside the USB-C socket. The markings do not identify the USB contacts or establish a connection to GPIO14 or GPIO15.
 
-For emulator and firmware work, a simulated GPIO14 transition alone is **not** a test of the physical cable button. A test must state whether it models only a hypothetical CBU input or the actual cable/power path. Do not change YAML pull-up/pull-down settings or perform hardware measurements based only on the old GPIO14 assumption. Continue to use the original power supply for the projector and observe the laser and power safety rules below. See [Emulator-assisted firmware diagnosis](emulator.md) for the verified scope and evidence limits of virtual checks, and the [emulator roadmap](emulator-roadmap.md) for the next acceptance tests.
+To trace the button, disconnect the cable at both ends. Use a USB-C breakout to compare resistance between contacts with the button released and pressed. Repeat with the plug reversed. Check which contacts the breakout itself joins. An unchanged reading can also occur with active circuitry in the cable.
+
+With the projector unplugged and the UART adapter disconnected, trace the socket contacts to `KEY` and `LED`, then follow each path through any intervening components. Check the signal level and polarity before changing the [firmware pin assignments](#firmware-pin-assignments).
 
 ## Wiring
 
@@ -47,6 +49,10 @@ Header pin order with USB-A at the bottom: **CTS#, RTS#, RXD, TXD, GND, VCCIO** 
 **Serial pad detail**
 
 <img src="../../images/evolve-pcb-pad-detail.png" alt="Close-up of PCB 3V3, TX, RX, GND and Reset pads" width="560">
+
+The board shown above is marked `QS-337CL_Main.PCB REV1.6`. Rotate the solder-side photo 180° to read the markings. The USB-C socket is then at the lower right. The five-wire connector is marked `W B G R VCC`. The two side connectors carry `IN` and either `1.8V` or `7.8V`. These are silkscreen labels. Check the harness before identifying either load.
+
+The [KiCad schematic](../../hardware/evolve/evolve.kicad_sch) covers the five service pads. In the detail photo, TP1 through TP5 run from Reset to 3V3. These numbers are local to the schematic. The remaining 16 module pins are open in the drawing because their board connections have yet to be traced. Keep the [project files](../../hardware/evolve) together when editing the schematic.
 
 ### Read the breadboard
 
@@ -98,19 +104,25 @@ In the diagram, **10B shares GND with 10A**, and **12B shares CEN with 12A**. Us
 
 The current template uses these CBU / BK7231N pins. [Firmware YAML](../../firmware/esphome/galaxy-evolve-v0.3-dev.yaml)
 
-| Function | GPIO | Validation status |
-| --- | --- | --- |
-| Nebula red | GPIO6 | Previously documented; not revalidated in the emulator |
-| Nebula green | GPIO26 | Previously documented; not revalidated in the emulator |
-| Nebula blue | GPIO24 | Previously documented; not revalidated in the emulator |
-| Nebula white | GPIO9 | Previously documented; not revalidated in the emulator |
-| Laser | GPIO8 | Previously documented; not revalidated in the emulator |
-| Motor | GPIO7 | Previously documented; not revalidated in the emulator |
-| Button | GPIO14 | Unverified firmware hypothesis; not a confirmed cable pinout |
-| Status LED | GPIO15 | Local template edit; not hardware-validated |
-| UART1 RX / TX | GPIO10 / GPIO11 | Documented UART assignment |
+| Function | GPIO | [CBU module pin](https://developer.tuya.com/en/docs/iot/cbu-module-datasheet?id=Ka07pykl5dk4u) | [Tuya NANO BK7231N header](https://developer.tuya.com/en/docs/iot/tuya-sandwich-wifi-and-ble-soc-board-BK7231N?id=Kao72e6net3bs) |
+| --- | --- | --- | --- |
+| Nebula red | GPIO6 | 10 | 26 |
+| Nebula green | GPIO26 | 11 | 6 |
+| Nebula blue | GPIO24 | 12 | 7 |
+| Nebula white | GPIO9 | 19 | 20 |
+| Laser PWM | GPIO8 | 8 | 24 |
+| Motor PWM | GPIO7 | 9 | 25 |
+| Cable button (unverified) | GPIO14 | 1 | 27 |
+| Status LED (unverified) | GPIO15 | 21 | 29 |
+| UART1 RX / TX | GPIO10 / GPIO11 | 16 / 15 | 17 / 16 |
+| UART2 RX / TX | GPIO1 / GPIO0 | 6 / 7 | 22 / 23 |
+| Reset (CEN) | — | 18 | 13 or 18 |
+| Ground | — | 13 | 14 or 19 |
+| 3V3 | — | 14 | 2 |
 
-The template configures the button input as `INPUT_PULLDOWN_16` with `inverted: false`, matching the working reference configuration for this model and the initial repository configuration of 2026-11-16 ([cable-button evidence base](emulator-roadmap.md#cable-button-evidence-base)). A brief edit on 2026-12-27 (`INPUT_PULLUP`, `inverted: true`) contradicted the reference evidence, was reverted the same evening, and never ran on the projector; it does not explain the non-functional cable button. Neither the pin mode nor the GPIO15 status-LED edit is hardware-validated on this device, and they do not establish the electrical interface of the physical USB-C cable button. Do not derive wiring or pull-up/pull-down changes from template settings alone; see [USB-C power-cable button](#usb-c-power-cable-button-important).
+The [Elektroda thread](https://www.elektroda.com/rtvforum/topic3984240.html) reports a working button with an inactive indicator. The template reads GPIO14 as active high (`INPUT_PULLDOWN_16`, `inverted: false`). Test the button and indicator separately.
+
+**Bench testing on the NANO:** The onboard S2 button pulls GPIO9 low. Check the switch circuit before driving GPIO9 as the white PWM output. Use a logic analyzer to inspect PWM without attaching the motor or laser. A switch on GPIO14 can test the firmware's click handling only.
 
 ## Adapter check (projector disconnected)
 
