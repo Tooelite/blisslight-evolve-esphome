@@ -6,8 +6,10 @@
 # runs fully offline.
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
+# interpreter to use (start.sh passes the one it detected; default: python3)
+PY="${1:-python3}"
 
-python3 - "$DIR" "$DIR/vendor.lock" <<'PYEOF'
+"$PY" - "$DIR" "$DIR/vendor.lock" <<'PYEOF'
 import hashlib, json, sys, urllib.request
 from pathlib import Path
 

@@ -27,6 +27,7 @@ function lampRemote() {
     device: {},
     entities: {},
     lastCommand: null,
+    lastUpdate: '-',
     events: [],
     logs: [],
     rawText: '',
@@ -47,6 +48,7 @@ function lampRemote() {
         this.device = d.device;
         this.entities = d.entities;
         this.lastCommand = d.last_command;
+        this.lastUpdate = d.last_update || '-';
         this.events = d.events || [];
         this.logs = d.logs || [];
         this.rawText = JSON.stringify(d, null, 1);
@@ -92,7 +94,7 @@ function lampRemote() {
     get deviceText() {
       const d = this.device;
       if (!d || !d.name) return 'no connection';
-      return `${d.name} · ESPHome ${d.esphome_version || '?'} · MAC ${d.mac || '?'} · last state update ${d.last_update || '-'}`;
+      return `${d.name} · ESPHome ${d.esphome_version || '?'} · MAC ${d.mac || '?'} · last state update ${this.lastUpdate}`;
     },
     get feedbackText() {
       const lc = this.lastCommand;

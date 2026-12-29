@@ -28,7 +28,8 @@
     <section class="mt-4">
       <h2 class="title is-5" x-text="g.title"></h2>
       <div class="columns is-multiline is-variable is-4">
-        <div class="column is-full-tablet is-half-desktop" x-for="e in g.entities" :key="e.key">
+        <template x-for="e in g.entities" :key="e.key">
+        <div class="column is-full-tablet is-half-desktop">
           <div class="card">
             <div class="card-content">
               <div class="level">
@@ -94,14 +95,17 @@
 
               <!-- all attributes, unfiltered (full raw data per entity) -->
               <table class="table is-narrow is-fullwidth is-size-7 mb-0">
-                <tr x-for="pair in sortedAttrs(e)" :key="pair[0]">
-                  <td class="has-text-grey attr-key" x-text="pair[0]"></td>
-                  <td x-text="fmtVal(pair[1])"></td>
-                </tr>
+                <template x-for="pair in sortedAttrs(e)" :key="pair[0]">
+                  <tr>
+                    <td class="has-text-grey attr-key" x-text="pair[0]"></td>
+                    <td x-text="fmtVal(pair[1])"></td>
+                  </tr>
+                </template>
               </table>
             </div>
           </div>
         </div>
+        </template>
       </div>
     </section>
   </template>

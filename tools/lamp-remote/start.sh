@@ -63,7 +63,7 @@ fi
 # --- vendor files (what: pinned Bulma CSS + Alpine.js into static/vendor/,
 # sha256-verified against vendor.lock; needs network only when missing).
 # After this the app runs fully offline. ---
-if ! bash "$DIR/fetch-vendor.sh"; then
+if ! bash "$DIR/fetch-vendor.sh" "$PYTHON"; then
   echo "Error: could not fetch/verify the frontend vendor files - see output above."
   exit 1
 fi
